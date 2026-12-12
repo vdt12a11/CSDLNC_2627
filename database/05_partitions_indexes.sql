@@ -1,0 +1,5 @@
+-- ============================================================================
+-- 05_partitions_indexes.sql
+-- Muc dich: Cai dat Muc 3 - Horizontal Partitioning (CHECK_IN, HOA_DON)
+-- va Bang Chi muc Tong hop toan CSDL (Covering / Filtered / Non-Clustered)
+-- ============================================================================

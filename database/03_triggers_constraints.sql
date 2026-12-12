@@ -1,0 +1,4 @@
+-- ============================================================================
+-- 03_triggers_constraints.sql
+-- Muc dich: Cai dat he thong Trigger bao toan RBTV & dong bo du lieu dan xuat
+-- ============================================================================

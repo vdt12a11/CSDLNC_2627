@@ -1,0 +1,5 @@
+-- ============================================================================
+-- 01_schema_bcnf_old.sql
+-- Muc dich: Khoi tao CSDL Muc 1 (Luoc do BCNF Giai doan 1 - chi co PK mac dinh)
+-- Dung de do doi chieu cong bang voi Mo hinh Vat ly Moi (Muc 2 & Muc 3).
+-- ============================================================================

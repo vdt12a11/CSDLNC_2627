@@ -1,0 +1,5 @@
+-- ============================================================================
+-- 02_schema_physical_new.sql
+-- Muc dich: Khoi tao CSDL Muc 2 (Mo hinh Vat ly Moi: Filegroups, Phi chuan hoa
+-- co kiem soat, Bo sung The kho / Diem danh gia HLV / Tai khoan / Bang rut trich)
+-- ============================================================================

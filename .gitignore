@@ -1,0 +1,42 @@
+# Dependencies & Environments
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Secrets & Local Config
+.env
+.env.local
+.env.*.local
+
+# Build outputs
+dist/
+build/
+.vite/
+*.log
+npm-debug.log*
+
+# SQL Server Data & Backup Files (NEVER commit DB binaries)
+*.mdf
+*.ndf
+*.ldf
+*.bak
+*.trn
+
+# Large generated CSV/JSON data dumps
+data-generator/output/
+*.csv
+*.parquet
+
+# Office & Temp Files (Reports are managed on Google Docs)
+*.docx
+*.pdf
+~$*
+.DS_Store
+Thumbs.db
+
+# IDE Settings
+.vscode/
+.idea/
