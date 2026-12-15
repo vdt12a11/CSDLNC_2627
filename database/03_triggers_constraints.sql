@@ -1,4 +1,4 @@
--- ============================================================================
+﻿-- ============================================================================
 -- 03_triggers_constraints.sql
 -- Muc dich: Cai dat he thong Trigger Set-based (an toan da dong) bao toan RBTV
 -- & dong bo du lieu dan xuat tren FitLifeHub_Physical_New (Tang 2 phong thu).

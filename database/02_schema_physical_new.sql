@@ -1,4 +1,4 @@
--- ============================================================================
+﻿-- ============================================================================
 -- 02_schema_physical_new.sql
 -- Muc dich: Khoi tao CSDL Muc 2 (Mo hinh Vat ly Moi: Phi chuan hoa co kiem soat,
 -- Computed Column PERSISTED, Gop 1-1 Diem danh gia HLV, Snapshot Hoa hong PT,
