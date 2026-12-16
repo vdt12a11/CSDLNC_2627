@@ -1,6 +1,6 @@
 # HIEU-01 · Hội viên, chi nhánh, nhân sự và phân quyền
 
-Nguyễn Đình Hiếu (24120310) phụ trách phần này. Lê Duy Tài (24120432) là người review dự kiến. Nhánh `feat/hieu-hr-member` kế thừa bản `f6c7c57` của Tuấn trong ZIP để dùng chung `LOAI_DICH_VU` và `LICH_HEN_PT`. Dùng `git diff f6c7c57 HEAD` để xem riêng thay đổi của Hiếu.
+Nguyễn Đình Hiếu (24120310) phụ trách phần này. Lê Duy Tài (24120432) là người review dự kiến. Nhánh `feat/hieu-hr-member` kế thừa bản `f6c7c57` của Tuấn trong ZIP để dùng chung `LOAI_DICH_VU` và `LICH_HEN_PT`. Dùng `git diff origin/main...HEAD` để xem riêng thay đổi của Hiếu.
 
 [Xem kết quả 30/30 ca đạt và ảnh chụp SSMS](screenshots/README.md)
 
@@ -13,12 +13,14 @@ Nguyễn Đình Hiếu (24120310) phụ trách phần này. Lê Duy Tài (241204
 
 | Thứ tự | Tệp | Nội dung |
 |---|---|---|
-| 1 | `01_schema_bcnf_old.sql` | `FitLifeHub_BCNF_Old` có 7 bảng của Hiếu theo GĐ1 cùng 8 bảng của Tuấn. |
-| 2 | `02_schema_physical_new.sql` | `FitLifeHub_Physical_New` có 8 bảng của Hiếu và 8 bảng của Tuấn. Thêm tài khoản, chi tiêu 12 tháng và khóa đích cho hoa hồng PT. |
+| 1 | `01_schema_bcnf_old.sql` | `FitLifeHub_BCNF_Old` có 7 bảng của Hiếu theo GĐ1, 8 bảng của Tuấn và 3 bảng của Tùng. |
+| 2 | `02_schema_physical_new.sql` | `FitLifeHub_Physical_New` có 8 bảng của Hiếu, 8 bảng của Tuấn và 5 bảng của Tùng. Thêm tài khoản, chi tiêu 12 tháng và khóa đích cho hoa hồng PT. |
 | 3 | `03_triggers_constraints.sql` | Cài trigger trên bản vật lý. Mã 51301–51313 thuộc phần nhân sự. |
 | 4 | `06_views_security.sql` | Tạo 5 role, các view và trigger đăng ký hội viên (51314). Có thể chạy lại 03 và 06 sau khi chỉnh sửa. |
 
-Bộ test dùng bản trong ZIP. Khi đã ghép bảng `DANG_KY_GOI` của Tùng, cần tạo đăng ký PT hợp lệ cho các ca 18–22 và 25 trước khi chạy phiên bản test tích hợp. Không tắt kiểm tra khóa ngoại để chạy thử.
+Nếu có bảng `DANG_KY_GOI` của Tùng, các ca 18–22 và 25 tự tạo gói PT và đăng ký của hai hội viên trong giao dịch thử. Các khóa ngoại và trigger vẫn hoạt động. Khi nhóm thêm `CT_HOA_DON` và khóa ngoại tới chi tiết hóa đơn, cần bổ sung hóa đơn mẫu tương ứng cho các ca này.
+
+Ảnh 30/30 ghi lại lần chạy trên cặp CSDL thử trước khi tích hợp phần của Tùng. Chạy lại bộ kiểm thử trên cặp CSDL nhóm mới tạo để xác nhận kết quả tích hợp.
 
 ## Quy ước tích hợp
 

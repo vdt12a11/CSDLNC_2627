@@ -6,8 +6,6 @@ GO
 SET NOCOUNT ON;
 IF @@TRANCOUNT <> 0
     THROW 51400, N'Mở cửa sổ SSMS không có giao dịch đang chạy.', 1;
-IF OBJECT_ID(N'dbo.DANG_KY_GOI', N'U') IS NOT NULL
-    THROW 51401, N'Bộ test dùng bản Hiếu + Tuấn. Khi ghép thêm phần Tùng cần cấp đăng ký PT thật cho ca 18–22 và 25.', 1;
 IF ISNULL(TRY_CONVERT(INT, SESSION_CONTEXT(N'IsBulkSeeding')), 0) <> 0
     THROW 51402, N'Tắt chế độ nạp dữ liệu trước khi kiểm thử.', 1;
 
@@ -84,6 +82,20 @@ BEGIN
 
         IF @i BETWEEN 18 AND 22 OR @i = 25
         BEGIN
+            -- Bản tích hợp với Tùng có FK (MaDK, MaHV). Dùng gói thật trong
+            -- giao dịch của từng ca. Bản thử chưa có DANG_KY_GOI vẫn chạy được.
+            IF OBJECT_ID(N'dbo.DANG_KY_GOI', N'U') IS NOT NULL
+            BEGIN
+                INSERT dbo.GOI_DICH_VU (MaGoi, TenGoi, MaLoaiDV, ThoiHan, SoBuoiPT, Gia)
+                VALUES ('HT_GOI', N'Gói thử PT 1-1', @pt, 31, 3, 300000);
+                EXEC sys.sp_executesql N'
+                    INSERT dbo.DANG_KY_GOI
+                        (MaDK, MaHV, MaGoi, MaLoaiDV, MaHD, MaCTHD, NgayBatDau, NgayKetThuc, SoBuoiPTConLai)
+                    VALUES
+                        (''HT_DK'',  ''HT_H1'', ''HT_GOI'', @loai, ''HT_HD1'', 1, ''20210501'', ''20210531'', 3),
+                        (''HT_DK2'', ''HT_H2'', ''HT_GOI'', @loai, ''HT_HD2'', 1, ''20210501'', ''20210531'', 3);',
+                    N'@loai VARCHAR(20)', @loai = @pt;
+            END;
             INSERT dbo.LICH_HEN_PT (MaHV, MaHLV, MaCN, MaDK, BatDau, KetThuc)
             VALUES ('HT_H1','HT_1','HT_A','HT_DK','2021-05-01T08:00:00','2021-05-01T09:00:00');
             IF @i = 25

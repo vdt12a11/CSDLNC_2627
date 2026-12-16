@@ -144,10 +144,50 @@ CREATE TABLE dbo.LICH_SU_LUONG (
 GO
 
 -- ----------------------------------------------------------------------------
--- [SLICE 1 - TUNG: CUA KIEM SOAT, DANG KY GOI, CHECK_IN] (Placeholder cho TUNG-01)
--- Cac bang: CUA_KIEM_SOAT, DANG_KY_GOI, CHECK_IN
+-- [SLICE 1 - TUNG: CUA KIEM SOAT, DANG KY GOI, CHECK_IN] (TUNG-01)
+-- Luoc do BCNF Giai doan 1 (khong luu du MaHV/MaGoi/MaLoaiDV trong DANG_KY_GOI,
+-- khong luu du MaCN trong CHECK_IN, khong co bang rut trich).
 -- ----------------------------------------------------------------------------
 
+-- 1. CUA_KIEM_SOAT (BCNF) - NSBR01, NSBR10
+CREATE TABLE dbo.CUA_KIEM_SOAT (
+    MaCua       VARCHAR(20)     NOT NULL,
+    MaCN        VARCHAR(20)     NOT NULL,
+    TenCua      NVARCHAR(100)   NOT NULL,
+    TrangThai   NVARCHAR(30)    NOT NULL CONSTRAINT DF_CUA_KIEM_SOAT_TrangThai DEFAULT (N'Hoạt động'),
+    CONSTRAINT PK_CUA_KIEM_SOAT PRIMARY KEY CLUSTERED (MaCua),
+    CONSTRAINT CK_CUA_KIEM_SOAT_TenCua    CHECK (LEN(LTRIM(RTRIM(TenCua))) > 0),
+    CONSTRAINT CK_CUA_KIEM_SOAT_TrangThai CHECK (TrangThai IN (N'Hoạt động', N'Tạm ngưng', N'Ngừng sử dụng'))
+);
+GO
+
+-- 2. DANG_KY_GOI (BCNF Giai doan 1) - RB06, RB14, RB15, RB19a
+CREATE TABLE dbo.DANG_KY_GOI (
+    MaDK            VARCHAR(20)     NOT NULL,
+    MaHD            VARCHAR(20)     NOT NULL,
+    MaCTHD          INT             NOT NULL,
+    NgayBatDau      DATE            NOT NULL,
+    NgayKetThuc     DATE            NOT NULL,
+    TrangThai       NVARCHAR(20)    NOT NULL CONSTRAINT DF_DANG_KY_GOI_TrangThai DEFAULT (N'Hoạt động'),
+    SoBuoiPTConLai  INT             NULL,
+    CONSTRAINT PK_DANG_KY_GOI PRIMARY KEY CLUSTERED (MaDK),
+    CONSTRAINT CK_DANG_KY_GOI_Ngay           CHECK (NgayKetThuc >= NgayBatDau),
+    CONSTRAINT CK_DANG_KY_GOI_TrangThai      CHECK (TrangThai IN (N'Hoạt động', N'Đã hủy')),
+    CONSTRAINT CK_DANG_KY_GOI_SoBuoiPTConLai CHECK (SoBuoiPTConLai IS NULL OR SoBuoiPTConLai >= 0)
+);
+GO
+
+-- 3. CHECK_IN (BCNF Giai doan 1 - KHONG luu MaCN) - RB07, RB16
+CREATE TABLE dbo.CHECK_IN (
+    MaCheckIn   BIGINT IDENTITY(1, 1) NOT NULL,
+    MaHV        VARCHAR(20)           NOT NULL,
+    MaCua       VARCHAR(20)           NOT NULL,
+    ThoiGianVao DATETIME2(0)          NOT NULL CONSTRAINT DF_CHECK_IN_ThoiGianVao DEFAULT (SYSDATETIME()),
+    ThoiGianRa  DATETIME2(0)          NULL,
+    CONSTRAINT PK_CHECK_IN PRIMARY KEY CLUSTERED (MaCheckIn),
+    CONSTRAINT CK_CHECK_IN_ThoiGian CHECK (ThoiGianRa IS NULL OR ThoiGianRa >= ThoiGianVao)
+);
+GO
 
 -- ----------------------------------------------------------------------------
 -- [SLICE 4 - TAI: HOA DON, CT_HOA_DON] (Placeholder cho TAI-01)
@@ -260,7 +300,6 @@ CREATE TABLE dbo.LICH_HEN_PT (
 );
 GO
 
-
 -- ============================================================================
 -- PHAN B: KHOA NGOAI (FOREIGN KEYS) - CHAY SAU KHI TAT CA BANG DA DUOC TAO
 -- ============================================================================
@@ -279,6 +318,36 @@ ALTER TABLE dbo.LICH_SU_CONG_TAC ADD CONSTRAINT FK_LSCT_CN
     FOREIGN KEY (MaCN) REFERENCES dbo.CHI_NHANH (MaCN) ON DELETE NO ACTION;
 ALTER TABLE dbo.LICH_SU_LUONG ADD CONSTRAINT FK_LSL_NV
     FOREIGN KEY (MaNV) REFERENCES dbo.NHAN_VIEN (MaNV) ON DELETE NO ACTION;
+GO
+
+-- ----------------------------------------------------------------------------
+-- [SLICE 1 - TUNG: FOREIGN KEYS]
+-- ----------------------------------------------------------------------------
+ALTER TABLE dbo.CHECK_IN
+    ADD CONSTRAINT FK_CHECK_IN_CUA_KIEM_SOAT
+    FOREIGN KEY (MaCua) REFERENCES dbo.CUA_KIEM_SOAT (MaCua);
+
+-- Cross-slice FKs (tu dong gan khi Slice 3 & Slice 4 da tao bang)
+IF OBJECT_ID(N'dbo.CHI_NHANH', N'U') IS NOT NULL
+BEGIN
+    ALTER TABLE dbo.CUA_KIEM_SOAT
+        ADD CONSTRAINT FK_CUA_KIEM_SOAT_CHI_NHANH
+        FOREIGN KEY (MaCN) REFERENCES dbo.CHI_NHANH (MaCN);
+END;
+
+IF OBJECT_ID(N'dbo.CT_HOA_DON', N'U') IS NOT NULL
+BEGIN
+    ALTER TABLE dbo.DANG_KY_GOI
+        ADD CONSTRAINT FK_DANG_KY_GOI_CT_HOA_DON
+        FOREIGN KEY (MaHD, MaCTHD) REFERENCES dbo.CT_HOA_DON (MaHD, MaCTHD);
+END;
+
+IF OBJECT_ID(N'dbo.HOI_VIEN', N'U') IS NOT NULL
+BEGIN
+    ALTER TABLE dbo.CHECK_IN
+        ADD CONSTRAINT FK_CHECK_IN_HOI_VIEN
+        FOREIGN KEY (MaHV) REFERENCES dbo.HOI_VIEN (MaHV);
+END;
 GO
 
 -- ----------------------------------------------------------------------------
