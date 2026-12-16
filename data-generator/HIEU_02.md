@@ -2,14 +2,14 @@
 
 Nguyễn Đình Hiếu (24120310) phụ trách. Lê Duy Tài (24120432) review. Nhánh `feat/hieu-hr-member`.
 
-[Bộ mã cho Tùng, Tuấn và Tài](handoff/README.md) · [Mã Python](seed_member_hr.py) · [Ảnh SSMS bước 1 và lần nạp trước](../benchmarks/screenshots/README.md)
+[Bộ mã cho Tùng, Tuấn và Tài](handoff/README.md) · [Mã Python](seed_member_hr.py) · [Ảnh SSMS bước 1 và kết quả nâng cấp v4](../benchmarks/screenshots/README.md)
 
 ## Đã có hai CSDL thử của Hiếu
 
 1. Mở cửa sổ SSMS mới trên máy có `FitLifeHub_Hieu01_BCNF` và `FitLifeHub_Hieu01_Physical`. Dùng tài khoản có quyền đọc và ghi cả hai CSDL. Giữ nguyên bước 1.
 2. Với bản ZIP v4, mở `output/demo/HIEU_02_Nap.sql` trong thư mục `data-generator` và nhấn **F5** chạy toàn bộ. Tệp đã chứa dữ liệu. Bản SQL tải riêng có cùng nội dung. Chỉ chạy một trong hai bản.
 3. Trong **Results**, kiểm tra 52 dòng `SoLoi = 0`, 220 HLV, 5 tài khoản đang hoạt động và `SoHLVDieuChuyen = 40`. Xem ví dụ NV0001 ở bảng cuối. Trong **Messages**, tìm `HIEU-02: PASS v4`. Chạy riêng `output/demo/validate_integrity.sql` nếu muốn chụp lại kết quả.
-4. Sau khi kiểm tra đạt, bàn giao [thư mục handoff](handoff/README.md) trước khi các bạn sinh dữ liệu giao dịch. Đính kèm ảnh mới nếu cần minh chứng bản v4. Các ảnh bước 2 hiện có ghi lại đợt 46 kiểm tra trên bản cũ.
+4. Sau khi kiểm tra đạt, bàn giao [thư mục handoff](handoff/README.md) trước khi các bạn sinh dữ liệu giao dịch. Trong lần nâng cấp cặp thử ngày 16/12/2026, cả 52 dòng đều có `SoLoi = 0`. Xem [kết quả SSMS](../benchmarks/screenshots/README.md).
 
 Nếu cần tạo **cặp thử hoàn toàn mới** từ ZIP, chạy `output/demo/HIEU_01_SSMS_v2.sql` một lần trước bước 2. Tệp khởi tạo sẽ dừng nếu trùng tên CSDL.
 
