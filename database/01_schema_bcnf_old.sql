@@ -78,7 +78,6 @@ CREATE TABLE dbo.CHECK_IN (
 );
 GO
 
-
 -- ----------------------------------------------------------------------------
 -- [SLICE 4 - TAI: HOA DON, CT_HOA_DON] (Placeholder cho TAI-01)
 -- Cac bang: HOA_DON, CT_HOA_DON
@@ -86,11 +85,109 @@ GO
 
 
 -- ----------------------------------------------------------------------------
--- [SLICE 2 - TUAN: DICH VU, SAN PHAM, TON KHO & DAT LICH PT] (Placeholder cho TUAN-01)
--- Cac bang: LOAI_DICH_VU, GOI_DICH_VU, LOAI_SAN_PHAM, SAN_PHAM_BAN_LE,
---           TON_KHO, DON_NHAP_HANG, LICH_SU_TON_KHO, LICH_HEN_PT
+-- [SLICE 2 - TUAN: DICH VU, SAN PHAM, TON KHO & DAT LICH PT] (TUAN-01)
+-- Luoc do BCNF Giai doan 1 (khong luu ThanhTien, khong luu MaHV/Snapshot/DanhGia
+-- trong LICH_HEN_PT)
 -- ----------------------------------------------------------------------------
 
+-- 1. LOAI_DICH_VU (BCNF)
+CREATE TABLE dbo.LOAI_DICH_VU (
+    MaLoaiDV    VARCHAR(20)     NOT NULL,
+    TenLoaiDV   NVARCHAR(100)   NOT NULL,
+    CONSTRAINT PK_LOAI_DICH_VU PRIMARY KEY CLUSTERED (MaLoaiDV),
+    CONSTRAINT UQ_LOAI_DICH_VU_Ten UNIQUE (TenLoaiDV)
+);
+GO
+
+-- 2. GOI_DICH_VU (BCNF) - DV-01, DV-02, DV-05
+CREATE TABLE dbo.GOI_DICH_VU (
+    MaGoi       VARCHAR(20)     NOT NULL,
+    TenGoi      NVARCHAR(150)   NOT NULL,
+    MaLoaiDV    VARCHAR(20)     NOT NULL,
+    ThoiHan     INT             NULL,       -- So ngay hieu luc
+    SoBuoiPT    INT             NULL,       -- > 0 doi voi goi PT 1-1
+    Gia         DECIMAL(18, 2)  NOT NULL,
+    CONSTRAINT PK_GOI_DICH_VU PRIMARY KEY CLUSTERED (MaGoi),
+    CONSTRAINT CK_GOI_DICH_VU_ThoiHan  CHECK (ThoiHan IS NULL OR ThoiHan > 0),
+    CONSTRAINT CK_GOI_DICH_VU_SoBuoiPT CHECK (SoBuoiPT IS NULL OR SoBuoiPT >= 0),
+    CONSTRAINT CK_GOI_DICH_VU_Gia      CHECK (Gia >= 0)
+);
+GO
+
+-- 3. LOAI_SAN_PHAM (BCNF)
+CREATE TABLE dbo.LOAI_SAN_PHAM (
+    MaLoaiSP    VARCHAR(20)     NOT NULL,
+    TenLoaiSP   NVARCHAR(100)   NOT NULL,
+    CONSTRAINT PK_LOAI_SAN_PHAM PRIMARY KEY CLUSTERED (MaLoaiSP),
+    CONSTRAINT UQ_LOAI_SAN_PHAM_Ten UNIQUE (TenLoaiSP)
+);
+GO
+
+-- 4. SAN_PHAM_BAN_LE (BCNF) - DV-01, DV-05
+CREATE TABLE dbo.SAN_PHAM_BAN_LE (
+    MaSP                VARCHAR(20)     NOT NULL,
+    TenSP               NVARCHAR(150)   NOT NULL,
+    MaLoaiSP            VARCHAR(20)     NOT NULL,
+    DonViTinh           NVARCHAR(30)    NULL,
+    NguongTonToiThieu   INT             NOT NULL CONSTRAINT DF_SP_NguongTon DEFAULT (10),
+    GiaBan              DECIMAL(18, 2)  NOT NULL,
+    CONSTRAINT PK_SAN_PHAM_BAN_LE PRIMARY KEY CLUSTERED (MaSP),
+    CONSTRAINT CK_SAN_PHAM_NguongTon CHECK (NguongTonToiThieu >= 0),
+    CONSTRAINT CK_SAN_PHAM_GiaBan    CHECK (GiaBan >= 0)
+);
+GO
+
+-- 5. TON_KHO (BCNF) - DV-03, DV-04
+CREATE TABLE dbo.TON_KHO (
+    MaCN        VARCHAR(20)     NOT NULL,
+    MaSP        VARCHAR(20)     NOT NULL,
+    SoLuong     INT             NOT NULL CONSTRAINT DF_TON_KHO_SoLuong DEFAULT (0),
+    TrangThai   NVARCHAR(30)    NOT NULL CONSTRAINT DF_TON_KHO_TrangThai DEFAULT (N'Đang bán'),
+    CONSTRAINT PK_TON_KHO PRIMARY KEY CLUSTERED (MaCN, MaSP),
+    CONSTRAINT CK_TON_KHO_SoLuong   CHECK (SoLuong >= 0),
+    CONSTRAINT CK_TON_KHO_TrangThai CHECK (TrangThai IN (N'Đang bán', N'Ngừng bán', N'Hết hàng'))
+);
+GO
+
+-- 6. DON_NHAP_HANG (BCNF Giai doan 1 - KHONG luu ThanhTien) - DV-06, DV-07
+CREATE TABLE dbo.DON_NHAP_HANG (
+    MaDonNhap   VARCHAR(20)     NOT NULL,
+    MaCN        VARCHAR(20)     NOT NULL,
+    MaSP        VARCHAR(20)     NOT NULL,
+    SoLuong     INT             NOT NULL,
+    DonGia      DECIMAL(18, 2)  NOT NULL,
+    CONSTRAINT PK_DON_NHAP_HANG PRIMARY KEY CLUSTERED (MaDonNhap),
+    CONSTRAINT CK_DON_NHAP_HANG_SoLuong CHECK (SoLuong > 0),
+    CONSTRAINT CK_DON_NHAP_HANG_DonGia  CHECK (DonGia >= 0)
+);
+GO
+
+-- 7. LICH_SU_TON_KHO (BCNF Giai doan 1 - ban toi gian)
+CREATE TABLE dbo.LICH_SU_TON_KHO (
+    MaLSTK          BIGINT IDENTITY(1, 1) NOT NULL,
+    MaCN            VARCHAR(20)           NOT NULL,
+    MaSP            VARCHAR(20)           NOT NULL,
+    SoLuongHienTai  INT                   NOT NULL,
+    CONSTRAINT PK_LICH_SU_TON_KHO PRIMARY KEY CLUSTERED (MaLSTK),
+    CONSTRAINT CK_LSTK_SoLuongHienTai CHECK (SoLuongHienTai >= 0)
+);
+GO
+
+-- 8. LICH_HEN_PT (BCNF Giai doan 1 - KHONG luu MaHV, KHONG Snapshot, KHONG DiemDanhGia)
+-- RB11, RB17
+CREATE TABLE dbo.LICH_HEN_PT (
+    MaLich      BIGINT IDENTITY(1, 1) NOT NULL,
+    MaHLV       VARCHAR(20)           NOT NULL,
+    MaCN        VARCHAR(20)           NOT NULL,
+    MaDK        VARCHAR(20)           NOT NULL,
+    BatDau      DATETIME2(0)          NOT NULL,
+    KetThuc     DATETIME2(0)          NOT NULL,
+    TrangThai   NVARCHAR(20)          NOT NULL CONSTRAINT DF_LICH_HEN_PT_TrangThai DEFAULT (N'Đã đặt'),
+    CONSTRAINT PK_LICH_HEN_PT PRIMARY KEY CLUSTERED (MaLich),
+    CONSTRAINT CK_LICH_HEN_PT_ThoiGian  CHECK (BatDau < KetThuc),
+    CONSTRAINT CK_LICH_HEN_PT_TrangThai CHECK (TrangThai IN (N'Đã đặt', N'Đã hoàn thành', N'Hủy'))
+);
+GO
 
 -- ============================================================================
 -- PHAN B: KHOA NGOAI (FOREIGN KEYS) - CHAY SAU KHI TAT CA BANG DA DUOC TAO
@@ -123,5 +220,56 @@ BEGIN
     ALTER TABLE dbo.CHECK_IN
         ADD CONSTRAINT FK_CHECK_IN_HOI_VIEN
         FOREIGN KEY (MaHV) REFERENCES dbo.HOI_VIEN (MaHV);
+END;
+GO
+
+-- ----------------------------------------------------------------------------
+-- [SLICE 2 - TUAN: FOREIGN KEYS]
+-- ----------------------------------------------------------------------------
+ALTER TABLE dbo.GOI_DICH_VU
+    ADD CONSTRAINT FK_GOI_DICH_VU_LOAI_DICH_VU
+    FOREIGN KEY (MaLoaiDV) REFERENCES dbo.LOAI_DICH_VU (MaLoaiDV);
+
+ALTER TABLE dbo.SAN_PHAM_BAN_LE
+    ADD CONSTRAINT FK_SAN_PHAM_LOAI_SAN_PHAM
+    FOREIGN KEY (MaLoaiSP) REFERENCES dbo.LOAI_SAN_PHAM (MaLoaiSP);
+
+ALTER TABLE dbo.TON_KHO
+    ADD CONSTRAINT FK_TON_KHO_SAN_PHAM
+    FOREIGN KEY (MaSP) REFERENCES dbo.SAN_PHAM_BAN_LE (MaSP);
+
+-- DV-07: Don nhap hang & The kho phai thuoc cap (MaCN, MaSP) dang quan ly tai TON_KHO
+ALTER TABLE dbo.DON_NHAP_HANG
+    ADD CONSTRAINT FK_DON_NHAP_HANG_TON_KHO
+    FOREIGN KEY (MaCN, MaSP) REFERENCES dbo.TON_KHO (MaCN, MaSP);
+
+ALTER TABLE dbo.LICH_SU_TON_KHO
+    ADD CONSTRAINT FK_LICH_SU_TON_KHO_TON_KHO
+    FOREIGN KEY (MaCN, MaSP) REFERENCES dbo.TON_KHO (MaCN, MaSP);
+
+-- Cross-slice FKs (se chay thanh cong khi Slice 1 & Slice 3 da duoc bo sung o Phan A):
+IF OBJECT_ID(N'dbo.CHI_NHANH', N'U') IS NOT NULL
+BEGIN
+    ALTER TABLE dbo.TON_KHO
+        ADD CONSTRAINT FK_TON_KHO_CHI_NHANH
+        FOREIGN KEY (MaCN) REFERENCES dbo.CHI_NHANH (MaCN);
+
+    ALTER TABLE dbo.LICH_HEN_PT
+        ADD CONSTRAINT FK_LICH_HEN_PT_CHI_NHANH
+        FOREIGN KEY (MaCN) REFERENCES dbo.CHI_NHANH (MaCN);
+END;
+
+IF OBJECT_ID(N'dbo.NHAN_VIEN', N'U') IS NOT NULL
+BEGIN
+    ALTER TABLE dbo.LICH_HEN_PT
+        ADD CONSTRAINT FK_LICH_HEN_PT_NHAN_VIEN
+        FOREIGN KEY (MaHLV) REFERENCES dbo.NHAN_VIEN (MaNV);
+END;
+
+IF OBJECT_ID(N'dbo.DANG_KY_GOI', N'U') IS NOT NULL
+BEGIN
+    ALTER TABLE dbo.LICH_HEN_PT
+        ADD CONSTRAINT FK_LICH_HEN_PT_DANG_KY_GOI
+        FOREIGN KEY (MaDK) REFERENCES dbo.DANG_KY_GOI (MaDK);
 END;
 GO
