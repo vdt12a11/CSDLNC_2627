@@ -18,6 +18,8 @@ Repository lưu trữ mã nguồn **CSDL Mức Vật lý (MS SQL Server)**, **B�
 
 ---
 
+[Kết quả kiểm thử bước 1–2 của Hiếu và 5 ảnh SSMS](benchmarks/screenshots/README.md)
+
 ## Cấu trúc Thư mục
 
 ```text

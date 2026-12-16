@@ -1,5 +1,7 @@
 # HIEU-02 · Nạp hội viên và nhân sự FitLife Hub
 
+[Xem ảnh nạp dữ liệu, 46 kiểm tra toàn vẹn và ví dụ điều chuyển HLV](../benchmarks/screenshots/README.md)
+
 ## Dùng với cặp CSDL thử đã PASS 30/30
 
 1. Trong SSMS, mở kết nối mới đến máy chủ đã chạy HIEU-01 bằng tài khoản có quyền đọc và ghi cả hai CSDL. Kiểm tra `FitLifeHub_Hieu01_BCNF` và `FitLifeHub_Hieu01_Physical` cùng tồn tại.

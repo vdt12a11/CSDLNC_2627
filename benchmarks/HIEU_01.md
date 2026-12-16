@@ -2,6 +2,8 @@
 
 Nguyễn Đình Hiếu (24120310) phụ trách phần này. Lê Duy Tài (24120432) là người review dự kiến. Nhánh `feat/hieu-hr-member` kế thừa bản `f6c7c57` của Tuấn trong ZIP để dùng chung `LOAI_DICH_VU` và `LICH_HEN_PT`. Dùng `git diff f6c7c57 HEAD` để xem riêng thay đổi của Hiếu.
 
+[Xem kết quả 30/30 ca đạt và ảnh chụp SSMS](screenshots/README.md)
+
 ## Chạy trên SSMS
 
 1. Dùng SQL Server 2016 SP1 trở lên và tài khoản có quyền tạo CSDL, tạo user thử nghiệm và phân quyền trong hai CSDL. Chọn máy thử chưa có hai CSDL bên dưới. Các file 01 và 02 là script khởi tạo một lần.
