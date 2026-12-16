@@ -12,4 +12,4 @@ Thư mục chứa script Python sinh dữ liệu giả xác định (đảm bả
 
 ## HIEU-02 · Hội viên và nhân sự
 
-Chạy `python generate_hieu.py` trong thư mục này để sinh dữ liệu cho hai CSDL thử. Xem [hướng dẫn nạp, kiểm tra và quy ước mã](HIEU_02.md) trước khi nạp dữ liệu cho các phân hệ khác.
+Chạy `python seed_member_hr.py` trong thư mục này để sinh dữ liệu cho hai CSDL thử. Xem [hướng dẫn nạp, kiểm tra và quy ước mã](HIEU_02.md) và [bộ ID bàn giao](handoff/README.md) trước khi nạp dữ liệu cho các phân hệ khác.

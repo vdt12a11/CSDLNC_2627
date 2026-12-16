@@ -1,4 +1,4 @@
--- Phần kiểm tra cho generate_hieu.py. Dùng output/<target>/validate_integrity.sql để chạy riêng.
+-- Phần kiểm tra cho seed_member_hr.py. Dùng output/<target>/validate_integrity.sql để chạy riêng.
 -- Các cột chung vừa được so sánh hai chiều. Kiểm tra nghiệp vụ trên bản vật lý.
 INSERT @audit SELECT N'Khóa ngoại chi nhánh và loại dịch vụ', COUNT_BIG(*)
 FROM dbo.DICH_VU_CHI_NHANH AS d
@@ -78,11 +78,13 @@ LEFT JOIN dbo.HANG_HOI_VIEN AS g ON h.MaHang = g.MaHang
 WHERE g.MaHang IS NULL OR g.TenHang <> N'Silver' OR h.DiemLoyalty <> 0
    OR h.ChiTieu12ThangHienTai <> 0 OR h.NgaySinh >= h.NgayDangKy;
 
-INSERT @audit SELECT N'Chủ tài khoản, vai trò và trạng thái khóa', COUNT_BIG(*)
+INSERT @audit SELECT N'Chủ tài khoản, vai trò và trạng thái', COUNT_BIG(*)
 FROM dbo.TAI_KHOAN AS t
 LEFT JOIN dbo.HOI_VIEN AS h ON h.MaHV = t.MaHV
 LEFT JOIN dbo.NHAN_VIEN AS n ON n.MaNV = t.MaNV
-WHERE t.TrangThai <> N'Đã khóa' OR t.MatKhauHash <> '!SEED_DISABLED!'
+WHERE (t.TrangThai = N'Đã khóa' AND t.MatKhauHash <> '!SEED_DISABLED!')
+   OR (t.TrangThai = N'Hoạt động' AND (t.MatKhauHash NOT LIKE 'pbkdf2[_]sha256$600000$%'
+       OR LEN(t.MatKhauHash) <> 98 OR (t.MaHV IS NOT NULL AND h.TrangThai <> N'Hoạt động')))
    OR (t.VaiTro = N'Hội viên' AND (h.MaHV IS NULL OR t.MaNV IS NOT NULL))
    OR (t.VaiTro <> N'Hội viên' AND (n.MaNV IS NULL OR t.MaHV IS NOT NULL
        OR (t.VaiTro <> N'Giám đốc' AND t.VaiTro <> n.ChucVu)));
@@ -92,3 +94,44 @@ FROM (SELECT h.MaHV FROM dbo.HOI_VIEN AS h
     LEFT JOIN dbo.TAI_KHOAN AS t ON t.MaHV = h.MaHV
     GROUP BY h.MaHV HAVING COUNT_BIG(*) <> 1 OR MAX(CASE WHEN t.MaHV IS NULL THEN 1 ELSE 0 END) = 1
 ) AS sai;
+
+INSERT @audit SELECT N'Sức chứa 150–300 và giờ mở cửa hợp lệ', COUNT_BIG(*)
+FROM dbo.CHI_NHANH WHERE SucChuaToiDa NOT BETWEEN 150 AND 300 OR GioMoCua >= GioDongCua;
+
+INSERT @audit SELECT N'Email hội viên đầy đủ và duy nhất', COUNT_BIG(*) -
+    COUNT_BIG(DISTINCT NULLIF(LOWER(LTRIM(RTRIM(Email))), N''))
+FROM dbo.HOI_VIEN;
+
+INSERT @audit SELECT N'Cơ cấu 220 HLV, 96 lễ tân, 72 bán hàng, 12 quản lý',
+    ABS(SUM(CASE WHEN ChucVu = N'HLV' THEN 1 ELSE 0 END) - 220) +
+    ABS(SUM(CASE WHEN ChucVu = N'Lễ tân' THEN 1 ELSE 0 END) - 96) +
+    ABS(SUM(CASE WHEN ChucVu = N'Nhân viên bán hàng' THEN 1 ELSE 0 END) - 72) +
+    ABS(SUM(CASE WHEN ChucVu = N'Quản lý chi nhánh' THEN 1 ELSE 0 END) - 12)
+FROM dbo.NHAN_VIEN;
+
+INSERT @audit SELECT N'Đúng 40 lượt HLV chuyển chi nhánh giữa tháng, mỗi người một lượt',
+    ABS(COUNT_BIG(*) - 40) + ABS(COUNT_BIG(DISTINCT a.MaNV) - 40)
+FROM dbo.LICH_SU_CONG_TAC AS a JOIN dbo.LICH_SU_CONG_TAC AS b
+    ON a.MaNV = b.MaNV AND a.DenLuc = b.TuLuc AND a.MaCN <> b.MaCN
+WHERE a.ChucVu = N'HLV' AND b.ChucVu = N'HLV' AND DAY(b.TuLuc) <> 1;
+
+INSERT @audit SELECT N'VĐ5 · 40 HLV chuyển ngày 15/06 và tăng đơn giá ngày 20/06/2026',
+    ABS(COUNT_BIG(DISTINCT a.MaNV) - 40)
+FROM dbo.LICH_SU_CONG_TAC AS a JOIN dbo.LICH_SU_CONG_TAC AS b
+    ON a.MaNV = b.MaNV AND a.DenLuc = b.TuLuc AND a.MaCN <> b.MaCN
+JOIN dbo.LICH_SU_LUONG AS p ON p.MaNV = a.MaNV AND p.TuLuc < b.TuLuc
+JOIN dbo.LICH_SU_LUONG AS l ON l.MaNV = p.MaNV AND l.TuLuc = p.DenLuc
+WHERE a.ChucVu = N'HLV' AND b.ChucVu = N'HLV' AND b.TuLuc = '2026-06-15T00:00:00'
+  AND l.TuLuc = '2026-06-20T00:00:00' AND (b.DenLuc IS NULL OR l.TuLuc < b.DenLuc)
+  AND p.DonGiaHoaHongPT > 0 AND l.DonGiaHoaHongPT > p.DonGiaHoaHongPT;
+
+INSERT @audit SELECT N'5 tài khoản hoạt động, đủ 5 vai trò và đúng hồ sơ',
+    ABS(COUNT_BIG(*) - 5) + ABS(COUNT_BIG(DISTINCT VaiTro) - 5) +
+    ABS(COUNT_BIG(CASE
+        WHEN TenDangNhap = N'hv000001' AND VaiTro = N'Hội viên' AND MaHV = 'HV000001' THEN 1
+        WHEN TenDangNhap = N'nv0229' AND VaiTro = N'Lễ tân' AND MaNV = 'NV0229' THEN 1
+        WHEN TenDangNhap = N'nv0001' AND VaiTro = N'HLV' AND MaNV = 'NV0001' THEN 1
+        WHEN TenDangNhap = N'nv0218' AND VaiTro = N'Quản lý chi nhánh' AND MaNV = 'NV0218' THEN 1
+        WHEN TenDangNhap = N'gd0001' AND VaiTro = N'Giám đốc' AND MaNV = 'NV0217' THEN 1
+    END) - 5)
+FROM dbo.TAI_KHOAN WHERE TrangThai = N'Hoạt động';

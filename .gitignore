@@ -28,6 +28,8 @@ npm-debug.log*
 # Large generated CSV/JSON data dumps
 data-generator/output/
 *.csv
+!data-generator/handoff/*.csv
+tai_khoan_demo.local.json
 *.parquet
 
 # Office & Temp Files (Reports are managed on Google Docs)

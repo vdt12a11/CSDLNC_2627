@@ -7,7 +7,9 @@ from pathlib import Path
 import shutil
 import subprocess
 
-from hieu_data import COLUMNS, SIZES, SEED, generate, validate
+from demo_accounts import LOCAL_FILE, load_demo
+from handoff_files import export_handoff
+from hieu_data import COLUMNS, SIZES, SEED, generate, previous_rows, validate
 
 HOME = Path(__file__).resolve().parent
 TARGETS = {
@@ -47,7 +49,7 @@ IF EXISTS (SELECT 1 FROM sys.triggers
 """
 
 
-def stage(table, rows):
+def stage(table, rows, prefix="s"):
     """Các khối gzip chứa đúng dữ liệu của CSV. SQL Server giải nén thành JSON UTF-16LE."""
     fields = COLUMNS[table]
     declarations = ", ".join(f"[{k}] {sql_type(v)}" for k, v in fields.items())
@@ -61,15 +63,15 @@ def stage(table, rows):
     values = ",\n".join(blocks)
     return f"""
 -- {table} | {len(rows):,} dòng. Dùng bảng tạm trong batch để kiểm tra trước khi ghi.
-DECLARE @s_{table} TABLE ({declarations}, PRIMARY KEY ([{pk}]));
-INSERT INTO @s_{table}
+DECLARE @{prefix}_{table} TABLE ({declarations}, PRIMARY KEY ([{pk}]));
+INSERT INTO @{prefix}_{table}
 SELECT j.*
 FROM (VALUES
 {values}
 ) AS b(gz)
 CROSS APPLY OPENJSON(CONVERT(NVARCHAR(MAX), DECOMPRESS(b.gz)))
 WITH ({mapping}) AS j;
-IF (SELECT COUNT_BIG(*) FROM @s_{table}) <> {len(rows)}
+IF (SELECT COUNT_BIG(*) FROM @{prefix}_{table}) <> {len(rows)}
     THROW 51605, N'Sai số dòng khi giải nén {table}.', 1;
 """
 
@@ -77,6 +79,47 @@ IF (SELECT COUNT_BIG(*) FROM @s_{table}) <> {len(rows)}
 def destinations(target, table):
     old, new = TARGETS[target]
     return (new,) if table == "TAI_KHOAN" else (old, new)
+
+
+# Không đổi mã hay xóa dòng khi nâng cấp bản thử. Cập nhật cả chuỗi trong một lệnh.
+UPDATES = {
+    "CHI_NHANH": ("SucChuaToiDa",),
+    "NHAN_VIEN": ("ChucVu",),
+    "LICH_SU_CONG_TAC": ("ChucVu", "TuLuc", "DenLuc"),
+    "LICH_SU_LUONG": ("TuLuc", "DenLuc", "LuongCoBan", "DonGiaHoaHongPT"),
+    "TAI_KHOAN": ("MatKhauHash", "TrangThai"),
+}
+
+
+def guard_transactions(db):
+    # Một số bảng của các bạn có thể chưa có trong cặp thử của Hiếu.
+    return "".join(f"""
+    IF OBJECT_ID(N'[{db}].dbo.[{table}]', N'U') IS NOT NULL
+        EXEC(N'IF EXISTS (SELECT 1 FROM [{db}].dbo.[{table}] WITH (HOLDLOCK))
+                   THROW 51608, N''Đã có giao dịch ở {db}.{table}. Dừng nâng cấp bộ mẫu.'', 1;');
+""" for table in ("LICH_HEN_PT", "HOA_DON", "DANG_KY_GOI", "CHECK_IN"))
+
+
+def upgrade(db, table):
+    pk = next(iter(COLUMNS[table]))
+    dest = f"[{db}].dbo.[{table}]"
+    assignments = ", ".join(f"[{field}] = s.[{field}]" for field in UPDATES[table])
+    # So sánh cả NULL và phân biệt hoa thường trong dữ liệu cũ.
+    def projection(alias):
+        def value(field, dtype):
+            col = f"{alias}.[{field}]"
+            return f"CONVERT(VARBINARY(8000), {col})" if dtype.startswith(("n","v")) else col
+        return ", ".join(value(k, v) for k, v in COLUMNS[table].items())
+
+    return f"""
+    UPDATE d SET {assignments}
+    FROM {dest} AS d WITH (UPDLOCK, HOLDLOCK)
+    JOIN @old_{table} AS o ON o.[{pk}] = d.[{pk}]
+    JOIN @s_{table} AS s ON s.[{pk}] = d.[{pk}]
+    WHERE EXISTS (SELECT {projection("d")}
+                  INTERSECT SELECT {projection("o")});
+    INSERT @changed VALUES (N'{db}', N'{table}', @@ROWCOUNT);
+"""
 
 
 def upsert(db, table):
@@ -126,7 +169,16 @@ END;""")
 SUMMARY = """
 SELECT NoiDung, SoLoi FROM @audit ORDER BY NoiDung;
 SELECT ChucVu, COUNT(*) AS SoNhanVien FROM dbo.NHAN_VIEN GROUP BY ChucVu;
-SELECT VaiTro, COUNT(*) AS TaiKhoanMau FROM dbo.TAI_KHOAN GROUP BY VaiTro;
+SELECT VaiTro, TenDangNhap, MaHV, MaNV FROM dbo.TAI_KHOAN
+WHERE TrangThai = N'Hoạt động' ORDER BY VaiTro;
+SELECT COUNT(DISTINCT a.MaNV) AS SoHLVDieuChuyen, b.TuLuc AS NgayChuyen,
+       l.TuLuc AS NgayDoiDonGia, MIN(l.DonGiaHoaHongPT - p.DonGiaHoaHongPT) AS MucTangToiThieu
+FROM dbo.LICH_SU_CONG_TAC AS a JOIN dbo.LICH_SU_CONG_TAC AS b
+    ON a.MaNV = b.MaNV AND a.DenLuc = b.TuLuc AND a.MaCN <> b.MaCN
+JOIN dbo.LICH_SU_LUONG AS l ON l.MaNV = b.MaNV AND l.TuLuc = '2026-06-20T00:00:00'
+JOIN dbo.LICH_SU_LUONG AS p ON p.MaNV = l.MaNV AND p.DenLuc = l.TuLuc
+WHERE a.ChucVu = N'HLV' AND b.ChucVu = N'HLV' AND b.TuLuc = '2026-06-15T00:00:00'
+GROUP BY b.TuLuc, l.TuLuc;
 -- VĐ5. Cùng HLV, ba thời điểm để phân biệt mốc chuyển chi nhánh và mốc đổi đơn giá.
 SELECT c.MaNV, t.LucTap, c.MaCN, c.MaCongTac, l.DonGiaHoaHongPT
 FROM (VALUES (CONVERT(DATETIME2(0),'2026-06-14T09:00:00')),
@@ -137,28 +189,37 @@ JOIN dbo.LICH_SU_CONG_TAC AS c ON c.MaNV = 'NV0001'
 JOIN dbo.LICH_SU_LUONG AS l ON l.MaNV = c.MaNV
     AND l.TuLuc <= t.LucTap AND (l.DenLuc IS NULL OR t.LucTap < l.DenLuc)
 ORDER BY t.LucTap;
-PRINT N'HIEU-02: PASS. Hai CSDL khớp nhau và các kiểm tra đều có SoLoi = 0.';
+PRINT N'HIEU-02: PASS v4. 40 HLV điều chuyển, 5 tài khoản demo. Hai CSDL khớp nhau và các kiểm tra đều có SoLoi = 0.';
 GO
 """
 
 
-def write_sql(data, target, folder):
+def write_sql(data, target, folder, seed=SEED):
     audit = checks(target)
+    old = previous_rows(data, seed) if target == "demo" else {}
     with (folder/"HIEU_02_Nap.sql").open("w", encoding="utf-8-sig", newline="\r\n") as out:
         out.write(header(target))
-        out.write("""-- Chỉ dành cho bộ mẫu HIEU-01 rỗng hoặc đã nạp chính bộ mẫu này.
+        out.write("""-- Nạp bảng cha trước dữ liệu giao dịch. Bản demo nhận diện các dòng mẫu cũ.
+DECLARE @changed TABLE (CSDL SYSNAME, Bang SYSNAME, SoDongSua INT);
 -- Hai CSDL cùng SQL Server. Khác dòng hoặc dư dòng sẽ hủy toàn bộ giao dịch.
 DECLARE @loaded TABLE (CSDL SYSNAME, Bang SYSNAME, SoDongThem INT);
 DECLARE @wasXactAbort BIT = CASE WHEN (16384 & @@OPTIONS) = 0 THEN 0 ELSE 1 END;
 """)
         for table in COLUMNS:
             out.write(stage(table, data[table]))
+        for table, rows in old.items():
+            out.write(stage(table, rows, "old"))
         out.write("""\nSET XACT_ABORT ON;
 BEGIN TRY
     BEGIN TRANSACTION;
 """)
+        if old:
+            for db in TARGETS[target]:
+                out.write(guard_transactions(db))
         for table in COLUMNS:
             for db in destinations(target, table):
+                if table in old:
+                    out.write(upgrade(db, table))
                 out.write(upsert(db, table))
         out.write("\n"+audit)
         out.write("""
@@ -170,24 +231,33 @@ BEGIN CATCH
     THROW;
 END CATCH;
 IF @wasXactAbort = 0 SET XACT_ABORT OFF;
-SELECT CSDL, Bang, SoDongThem FROM @loaded ORDER BY CSDL, Bang;
+SELECT l.CSDL, l.Bang, l.SoDongThem, ISNULL(c.SoDongSua, 0) AS SoDongSua
+FROM @loaded AS l LEFT JOIN @changed AS c ON l.CSDL=c.CSDL AND l.Bang=c.Bang
+ORDER BY l.CSDL, l.Bang;
 """)
         out.write(SUMMARY)
-    (folder/"validate_integrity.sql").write_text(header(target)+audit+"\n"+SUMMARY,
-                                                   encoding="utf-8-sig", newline="\r\n")
+    with (folder/"validate_integrity.sql").open("w", encoding="utf-8-sig", newline="\r\n") as out:
+        out.write(header(target)+audit+"\n"+SUMMARY)
+
+
+def handoff_dir(target, folder, seed):
+    if seed == SEED and folder.resolve() == HOME/"output"/target:
+        return HOME/"handoff"
+    return folder/"handoff"
 
 
 def build(target, folder, seed=SEED):
-    data = generate(seed)
+    folder.mkdir(exist_ok=True, parents=True)
+    data = generate(seed, load_demo(folder))
     report = validate(data)
     report.update(seed=seed, databases=TARGETS[target], python_validation="PASS")
-    folder.mkdir(exist_ok=True, parents=True)
+    export_handoff(data, handoff_dir(target, folder, seed))
     for table, rows in data.items():
         with (folder/(table+".csv")).open("w", encoding="utf-8-sig", newline="") as file:
             writer = csv.writer(file)
             writer.writerow(COLUMNS[table])
             writer.writerows(rows)
-    write_sql(data, target, folder)
+    write_sql(data, target, folder, seed)
     (folder/"summary.json").write_text(json.dumps(report, ensure_ascii=False, indent=2)+"\n", encoding="utf-8")
     return report
 
@@ -205,6 +275,9 @@ def main():
     for table, size in report["rows"].items():
         print(f"{table:22} {size:>8,}")
     loader = folder/"HIEU_02_Nap.sql"
+    print("HLV đổi chi nhánh và đơn giá trong tháng:", report["midmonth_coaches_with_new_rate"])
+    print("Bàn giao ID:", handoff_dir(args.target, folder, args.seed))
+    print("Tài khoản ứng dụng mẫu trên máy này:", folder/LOCAL_FILE)
     print("SQL:", loader, flush=True)
     if args.server:
         sqlcmd = shutil.which("sqlcmd")

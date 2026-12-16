@@ -18,7 +18,7 @@ Repository lưu trữ mã nguồn **CSDL Mức Vật lý (MS SQL Server)**, **B�
 
 ---
 
-[Kết quả kiểm thử bước 1–2 của Hiếu và 5 ảnh SSMS](benchmarks/screenshots/README.md)
+[Bước 1 · Lược đồ và phân quyền](benchmarks/HIEU_01.md) · [Bước 2 · Nạp dữ liệu v4](data-generator/HIEU_02.md) · [Bàn giao mã và lịch sử HLV](data-generator/handoff/README.md) · [5 ảnh SSMS của lần chạy trước](benchmarks/screenshots/README.md)
 
 ## Cấu trúc Thư mục
 

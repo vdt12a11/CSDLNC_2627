@@ -2,6 +2,8 @@
 
 **Nguyễn Đình Hiếu · 24120310 · Nhóm 04**
 
+> Ảnh bước 2 ghi lại bộ dữ liệu cũ. [Bản v4](../../data-generator/HIEU_02.md) có 220 HLV, 40 ca điều chuyển giữa tháng, 5 tài khoản hoạt động và 52 kiểm tra. Cần chạy lại trên SSMS để xác nhận các thay đổi này.
+
 Kiểm thử trên SQL Server Management Studio ngày 16/12/2026 với hai CSDL `FitLifeHub_Hieu01_BCNF` và `FitLifeHub_Hieu01_Physical`.
 
 | Hạng mục | Kết quả |
@@ -18,7 +20,7 @@ Bộ [30 ca kiểm thử](../HIEU_01_tests.sql) đối chiếu mã lỗi thực 
 
 [Hướng dẫn chạy bộ kiểm thử và ma trận quyền](../HIEU_01.md)
 
-## Bước 2 · Nạp dữ liệu
+## Bước 2 · Nạp dữ liệu ở phiên bản trước
 
 Cột `SoDongThem` ghi số dòng mới trong lần nạp. Ba hạng hội viên đã có từ lúc tạo bảng nên dòng `HANG_HOI_VIEN` có giá trị 0 ở cả hai CSDL. Bản vật lý có thêm 80.325 tài khoản mẫu đang khóa.
 
@@ -61,7 +63,7 @@ HLV `NV0001` chuyển từ CN01 sang CN02 ngày 15/06/2026. Đơn giá tăng t�
 ## Chạy lại từ mã nguồn trên Git
 
 1. Khởi tạo hai CSDL mới và chạy 30 ca theo [hướng dẫn bước 1](../HIEU_01.md).
-2. Trong thư mục `data-generator`, chạy `py generate_hieu.py --target project`. Mở `output/project/HIEU_02_Nap.sql` trong SSMS và chạy toàn bộ.
-3. Kiểm tra 46 giá trị `SoLoi` trong Results. Chạy riêng `output/project/validate_integrity.sql` khi cần xem lại.
+2. Trong thư mục `data-generator`, chạy `py seed_member_hr.py --target project`. Mở `output/project/HIEU_02_Nap.sql` trong SSMS và chạy toàn bộ.
+3. Kiểm tra 52 giá trị `SoLoi` trong Results. Chạy riêng `output/project/validate_integrity.sql` khi cần xem lại.
 
 Các script 01 và 02 đặt tên CSDL là `FitLifeHub_BCNF_Old` và `FitLifeHub_Physical_New`. Bản chụp phía trên dùng cặp CSDL thử của Hiếu. Giữ tùy chọn mặc định `demo` khi làm việc trên cặp CSDL trong ảnh.
