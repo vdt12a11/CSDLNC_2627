@@ -658,12 +658,18 @@ BEGIN
     IF @Vao IS NULL
         THROW 51312, N'[NSBR03] Không tìm thấy nhân viên cần kiểm tra.', 1;
 
+    -- Một khoảng chưa kết thúc làm biên cuối là NULL. Chỉ đưa giá trị
+    -- khác NULL vào MAX để không phát sinh cảnh báo khi kiểm tra ca đang mở.
     IF EXISTS (
         SELECT 1 FROM (
-            SELECT MIN(TuLuc) AS Dau, CASE WHEN COUNT(*) = COUNT(DenLuc) THEN MAX(DenLuc) END AS Cuoi
+            SELECT MIN(TuLuc) AS Dau,
+                   CASE WHEN MAX(CASE WHEN DenLuc IS NULL THEN 1 ELSE 0 END) = 0
+                        THEN MAX(ISNULL(DenLuc, TuLuc)) END AS Cuoi
             FROM dbo.LICH_SU_CONG_TAC WITH (UPDLOCK, HOLDLOCK) WHERE MaNV = @MaNV
             UNION ALL
-            SELECT MIN(TuLuc), CASE WHEN COUNT(*) = COUNT(DenLuc) THEN MAX(DenLuc) END
+            SELECT MIN(TuLuc),
+                   CASE WHEN MAX(CASE WHEN DenLuc IS NULL THEN 1 ELSE 0 END) = 0
+                        THEN MAX(ISNULL(DenLuc, TuLuc)) END
             FROM dbo.LICH_SU_LUONG WITH (UPDLOCK, HOLDLOCK) WHERE MaNV = @MaNV
         ) AS x
         WHERE x.Dau IS NULL OR x.Dau <> @Vao OR x.Cuoi <> @Nghi

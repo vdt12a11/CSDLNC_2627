@@ -48,6 +48,7 @@ INSERT @KQ (STT, Ten, CanNhan) VALUES
  (29, N'Kiểm tra mức hạng, giá trị mặc định và 5 role', 0),
  (30, N'Dịch vụ được mở lại sau khi ngừng và dùng tại chi nhánh khác', 0);
 
+DECLARE @nguoiChay SYSNAME = USER_NAME();
 DECLARE @i INT = 1, @n INT = (SELECT COUNT(*) FROM @KQ);
 DECLARE @err INT, @msg NVARCHAR(2048), @sanSang BIT, @pt VARCHAR(20);
 WHILE @i <= @n
@@ -179,68 +180,62 @@ BEGIN
         IF @i = 21 UPDATE dbo.LICH_SU_LUONG SET DonGiaHoaHongPT = 100000 WHERE MaLuong = 'HT_L1';
         IF @i = 22 UPDATE dbo.LICH_HEN_PT SET MaCN = 'HT_B' WHERE MaDK = 'HT_DK';
 
-        -- Giới hạn EXECUTE AS trong batch con để luôn khôi phục ngữ cảnh trước ROLLBACK.
+        -- AS USER gắn với từng lệnh EXECUTE. Khi lệnh kết thúc hoặc lỗi, ngữ cảnh
+        -- tự trở về người chạy trước khi ROLLBACK xóa user tạm của ca đó.
         IF @i IN (23,28) ALTER ROLE Role_HoiVien ADD MEMBER [HT_Viewer];
         IF @i = 23
-            EXEC sys.sp_executesql N'
-                EXECUTE AS USER = N''HT_Viewer'';
+            EXECUTE (N'
                 IF (SELECT COUNT(*) FROM dbo.v_HoiVien_CaNhan) <> 1
                    OR NOT EXISTS (SELECT 1 FROM dbo.v_HoiVien_CaNhan WHERE MaHV = ''HT_H1'')
                    OR HAS_PERMS_BY_NAME(N''dbo.TAI_KHOAN'', N''OBJECT'', N''SELECT'') = 1
                    OR HAS_PERMS_BY_NAME(N''dbo.HOI_VIEN'', N''OBJECT'', N''SELECT'') = 1
-                    THROW 51423, N''Sai phạm vi hồ sơ cá nhân.'', 1;
-                REVERT;';
+                    THROW 51423, N''Sai phạm vi hồ sơ cá nhân.'', 1;') AS USER = 'HT_Viewer';
         IF @i = 24
         BEGIN
             ALTER ROLE Role_LeTan ADD MEMBER [HT_Viewer];
-            EXEC sys.sp_executesql N'
-                EXECUTE AS USER = N''HT_Viewer'';
+            EXECUTE (N'
                 INSERT dbo.v_LeTan_DangKy (MaHV,HoTen,SDT,CCCD)
                 VALUES (''HT_H3'',N''Hội viên C'',''0912223333'',''003333333333'');
                 UPDATE dbo.v_LeTan_HoiVien SET Email = N''ht@example.invalid'' WHERE MaHV = ''HT_H3'';
-                IF NOT EXISTS (SELECT 1 FROM dbo.v_LeTan_HoiVien WHERE MaHV = ''HT_H3''
+                IF EXISTS (SELECT 1 FROM dbo.v_LeTan_DangKy)
+                   OR NOT EXISTS (SELECT 1 FROM dbo.v_LeTan_HoiVien WHERE MaHV = ''HT_H3''
                         AND Email = N''ht@example.invalid'' AND DiemLoyalty = 0 AND MaHang = ''SILVER'')
                    OR HAS_PERMS_BY_NAME(N''dbo.v_LeTan_HoiVien'',N''OBJECT'',N''UPDATE'',N''DiemLoyalty'',N''COLUMN'') = 1
-                    THROW 51424, N''Sai phân quyền lễ tân.'', 1;
-                REVERT;';
+                    THROW 51424, N''Sai phân quyền lễ tân.'', 1;') AS USER = 'HT_Viewer';
+            -- Đối chiếu CCCD bằng người chạy sau khi ra khỏi quyền lễ tân.
+            IF NOT EXISTS (SELECT 1 FROM dbo.HOI_VIEN WHERE MaHV = 'HT_H3'
+                           AND CCCD = '003333333333' AND ChiTieu12ThangHienTai = 0)
+                THROW 51434, N'Chưa lưu đúng CCCD hoặc chi tiêu khởi tạo.', 1;
         END;
         IF @i = 25
         BEGIN
             ALTER ROLE Role_HLV ADD MEMBER [HT_Viewer];
-            EXEC sys.sp_executesql N'
-                EXECUTE AS USER = N''HT_Viewer'';
+            EXECUTE (N'
                 IF NOT EXISTS (SELECT 1 FROM dbo.v_HLV_LichDay WHERE MaHV = ''HT_H1'')
                    OR EXISTS (SELECT 1 FROM dbo.v_HLV_LichDay WHERE MaHV = ''HT_H2'')
                    OR HAS_PERMS_BY_NAME(N''dbo.LICH_SU_LUONG'',N''OBJECT'',N''SELECT'') = 1
-                    THROW 51425, N''Sai quyền HLV.'', 1;
-                REVERT;';
+                    THROW 51425, N''Sai quyền HLV.'', 1;') AS USER = 'HT_Viewer';
         END;
         IF @i = 26
         BEGIN
             ALTER ROLE Role_QuanLyCN ADD MEMBER [HT_Viewer];
-            EXEC sys.sp_executesql N'
-                EXECUTE AS USER = N''HT_Viewer'';
+            EXECUTE (N'
                 IF NOT EXISTS (SELECT 1 FROM dbo.v_QuanLyCN_NhanSu WHERE MaNV = ''HT_1'')
                    OR EXISTS (SELECT 1 FROM dbo.v_QuanLyCN_NhanSu WHERE MaCN <> ''HT_A'')
-                    THROW 51426, N''Sai phạm vi chi nhánh.'', 1;
-                REVERT;';
+                    THROW 51426, N''Sai phạm vi chi nhánh.'', 1;') AS USER = 'HT_Viewer';
         END;
         IF @i = 27
         BEGIN
             ALTER ROLE Role_GiamDoc ADD MEMBER [HT_Viewer];
-            EXEC sys.sp_executesql N'
-                EXECUTE AS USER = N''HT_Viewer'';
+            EXECUTE (N'
                 IF NOT EXISTS (SELECT 1 FROM dbo.v_GiamDoc_NhanSuLuong WHERE MaNV = ''HT_1'' AND LuongCoBan = 12000000)
                    OR NOT EXISTS (SELECT 1 FROM dbo.v_GiamDoc_NhanSuLuong WHERE MaNV = ''HT_3'')
-                    THROW 51427, N''Thiếu dữ liệu báo cáo cấp công ty.'', 1;
-                REVERT;';
+                    THROW 51427, N''Thiếu dữ liệu báo cáo cấp công ty.'', 1;') AS USER = 'HT_Viewer';
         END;
         IF @i = 28
-            EXEC sys.sp_executesql N'
-                EXECUTE AS USER = N''HT_Viewer'';
+            EXECUTE (N'
                 IF EXISTS (SELECT 1 FROM dbo.v_HoiVien_CaNhan)
-                    THROW 51428, N''Tài khoản bị khóa còn đọc được hồ sơ.'', 1;
-                REVERT;';
+                    THROW 51428, N''Tài khoản bị khóa còn đọc được hồ sơ.'', 1;') AS USER = 'HT_Viewer';
         IF @i = 29
         BEGIN
             IF (SELECT COUNT(*) FROM dbo.HANG_HOI_VIEN WHERE
@@ -259,20 +254,37 @@ BEGIN
             INSERT dbo.DICH_VU_CHI_NHANH (MaCungCap,MaCN,MaLoaiDV,TuLuc)
             VALUES ('HT_D2','HT_A',@pt,'20220101'), ('HT_D3','HT_B',@pt,'20200101');
         END;
+        IF USER_NAME() <> @nguoiChay
+            THROW 51435, N'Ngữ cảnh người dùng chưa được khôi phục.', 1;
         ROLLBACK TRANSACTION;
     END TRY
     BEGIN CATCH
-        SELECT @err = ERROR_NUMBER(), @msg = ERROR_MESSAGE();
+        SELECT @err = ERROR_NUMBER(),
+               @msg = CONCAT(COALESCE(ERROR_PROCEDURE(), N'Batch'), N' (dòng ', ERROR_LINE(), N') ', ERROR_MESSAGE());
         IF XACT_STATE() <> 0 ROLLBACK TRANSACTION;
     END CATCH;
     UPDATE @KQ SET ThucTe = @err, ChiTiet = @msg,
         Dat = CASE WHEN @sanSang = 1 AND @err = CanNhan THEN 1 ELSE 0 END
     WHERE STT = @i;
+    IF EXISTS (SELECT 1 FROM @KQ WHERE STT = @i AND Dat = 0)
+    BEGIN
+        DECLARE @loi NVARCHAR(2048);
+        SELECT @loi = CONCAT(N'FAIL #', STT, N' | ', Ten, N' | Cần ', CanNhan, N', nhận ', ThucTe,
+                             N' | ', COALESCE(ChiTiet, N'Không phát sinh lỗi dự kiến.'))
+        FROM @KQ WHERE STT = @i;
+        PRINT @loi;
+    END;
     SET @i += 1;
 END;
 SELECT STT, Ten, CanNhan, ThucTe, CASE Dat WHEN 1 THEN 'PASS' ELSE 'FAIL' END AS KetQua, ChiTiet
 FROM @KQ ORDER BY STT;
 IF EXISTS (SELECT 1 FROM @KQ WHERE Dat IS NULL OR Dat = 0)
-    THROW 51499, N'Có ca không đạt. Xem dòng FAIL trong Results.', 1;
+BEGIN
+    DECLARE @tongKet NVARCHAR(2048);
+    SELECT TOP (1) @tongKet = CONCAT(N'Ca lỗi đầu tiên #', STT, N' — ', Ten,
+        N'. Cần ', CanNhan, N', nhận ', ThucTe, N'. Xem các dòng FAIL trong Messages hoặc Results.')
+    FROM @KQ WHERE Dat IS NULL OR Dat = 0 ORDER BY STT;
+    THROW 51499, @tongKet, 1;
+END;
 PRINT N'HIEU-01: PASS 30/30. Dữ liệu thử đã được hoàn tác.';
 GO

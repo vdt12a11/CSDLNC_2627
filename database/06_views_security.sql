@@ -65,13 +65,30 @@ WHERE EXISTS (SELECT 1 FROM dbo.v_NS_NguoiDungHienTai WHERE VaiTro = N'Lễ tân
 WITH CHECK OPTION;
 GO
 
--- Chỉ cấp INSERT cho view này. Điểm, chi tiêu, trạng thái và hạng dùng DEFAULT.
+-- Giữ giao diện INSERT của ứng dụng. SELECT trên view đăng ký luôn trả 0 dòng,
+-- kể cả khi lễ tân có quyền đọc view. Hồ sơ tra cứu dùng v_LeTan_HoiVien (không CCCD).
 CREATE OR ALTER VIEW dbo.v_LeTan_DangKy
 AS
 SELECT MaHV, HoTen, SDT, Email, CCCD, GioiTinh, NgaySinh
 FROM dbo.HOI_VIEN
-WHERE EXISTS (SELECT 1 FROM dbo.v_NS_NguoiDungHienTai WHERE VaiTro = N'Lễ tân')
-WITH CHECK OPTION;
+WHERE 1 = 0;
+GO
+
+-- Kiểm tra đúng người đang đăng nhập trước khi chèn. Không nhận điểm, hạng,
+-- ngày đăng ký hay trạng thái từ giao diện. Hỗ trợ nhiều hội viên cùng một lệnh.
+CREATE OR ALTER TRIGGER dbo.TRG_LeTan_DangKy
+ON dbo.v_LeTan_DangKy
+INSTEAD OF INSERT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF NOT EXISTS (SELECT 1 FROM dbo.v_NS_NguoiDungHienTai WHERE VaiTro = N'Lễ tân')
+        THROW 51314, N'Tài khoản lễ tân không hoạt động hoặc không còn công tác.', 1;
+
+    INSERT dbo.HOI_VIEN (MaHV, HoTen, SDT, Email, CCCD, GioiTinh, NgaySinh)
+    SELECT MaHV, HoTen, SDT, Email, CCCD, GioiTinh, NgaySinh
+    FROM inserted;
+END;
 GO
 
 CREATE OR ALTER VIEW dbo.v_HLV_LichDay
@@ -136,7 +153,7 @@ GRANT SELECT ON OBJECT::dbo.HANG_HOI_VIEN
 GRANT SELECT ON OBJECT::dbo.v_HoiVien_CaNhan TO Role_HoiVien;
 GRANT SELECT ON OBJECT::dbo.v_LeTan_HoiVien TO Role_LeTan;
 GRANT UPDATE (HoTen, SDT, Email, GioiTinh, NgaySinh) ON OBJECT::dbo.v_LeTan_HoiVien TO Role_LeTan;
-GRANT INSERT ON OBJECT::dbo.v_LeTan_DangKy TO Role_LeTan;
+GRANT SELECT, INSERT ON OBJECT::dbo.v_LeTan_DangKy TO Role_LeTan;
 GRANT SELECT ON OBJECT::dbo.v_HLV_LichDay TO Role_HLV;
 GRANT SELECT ON OBJECT::dbo.v_QuanLyCN_NhanSu TO Role_QuanLyCN;
 GRANT SELECT ON OBJECT::dbo.v_GiamDoc_NhanSuLuong TO Role_GiamDoc;

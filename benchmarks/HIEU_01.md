@@ -7,14 +7,14 @@ Nguyễn Đình Hiếu (24120310) phụ trách phần này. Lê Duy Tài (241204
 1. Dùng SQL Server 2016 SP1 trở lên và tài khoản có quyền tạo CSDL, tạo user thử nghiệm và phân quyền trong hai CSDL. Chọn máy thử chưa có hai CSDL bên dưới. Các file 01 và 02 là script khởi tạo một lần.
 2. Chạy lần lượt các file trong `database` theo bảng dưới đây. Mỗi lần chạy chọn toàn bộ file. File 04 và 05 vẫn là khung của nhóm.
 3. Mở cửa sổ mới, chạy toàn bộ `benchmarks/HIEU_01_tests.sql`. Mỗi ca chạy trong một giao dịch và được hoàn tác, kể cả khi bắt lỗi. Cột IDENTITY của lịch PT có thể nhảy số.
-4. Xem cột `KetQua`, đối chiếu `CanNhan` và `ThucTe`. Kỳ vọng 30 dòng PASS. Ca 02 phải nhận mã 51301, ca 03 nhận 51302 và ca 01 nhận 0. Nếu có FAIL, xem `ChiTiet`. Lưu ảnh Results khi review.
+4. Xem cột `KetQua`, đối chiếu `CanNhan` và `ThucTe`. Kỳ vọng 30 dòng PASS. Ca 02 phải nhận mã 51301, ca 03 nhận 51302 và ca 01 nhận 0. Nếu có FAIL, xem `ChiTiet` hoặc các dòng FAIL trong Messages. Lưu ảnh Results khi review.
 
 | Thứ tự | Tệp | Nội dung |
 |---|---|---|
 | 1 | `01_schema_bcnf_old.sql` | `FitLifeHub_BCNF_Old` có 7 bảng của Hiếu theo GĐ1 cùng 8 bảng của Tuấn. |
 | 2 | `02_schema_physical_new.sql` | `FitLifeHub_Physical_New` có 8 bảng của Hiếu và 8 bảng của Tuấn. Thêm tài khoản, chi tiêu 12 tháng và khóa đích cho hoa hồng PT. |
 | 3 | `03_triggers_constraints.sql` | Cài trigger trên bản vật lý. Mã 51301–51313 thuộc phần nhân sự. |
-| 4 | `06_views_security.sql` | Tạo 5 role và các view. Có thể chạy lại 03 và 06 sau khi chỉnh sửa. |
+| 4 | `06_views_security.sql` | Tạo 5 role, các view và trigger đăng ký hội viên (51314). Có thể chạy lại 03 và 06 sau khi chỉnh sửa. |
 
 Bộ test dùng bản trong ZIP. Khi đã ghép bảng `DANG_KY_GOI` của Tùng, cần tạo đăng ký PT hợp lệ cho các ca 18–22 và 25 trước khi chạy phiên bản test tích hợp. Không tắt kiểm tra khóa ngoại để chạy thử.
 
@@ -33,7 +33,7 @@ Mỗi database user có tên trùng `TAI_KHOAN.TenDangNhap` và thuộc một ro
 | Role | Quyền riêng |
 |---|---|
 | Role_HoiVien | Xem hồ sơ, điểm, hạng và chi tiêu của chính mình. |
-| Role_LeTan | Đăng ký, tra cứu hội viên toàn chuỗi, sửa họ tên, SĐT, email, giới tính và ngày sinh. Không sửa hạng hay điểm. |
+| Role_LeTan | Đăng ký, tra cứu hội viên toàn chuỗi, sửa họ tên, SĐT, email, giới tính và ngày sinh. Không sửa hạng hay điểm. View đăng ký chỉ tiếp nhận dữ liệu và trả về 0 dòng khi đọc, tránh lộ CCCD. |
 | Role_HLV | Xem lịch dạy của mình. |
 | Role_QuanLyCN | Xem nhân sự hiện tại tại chi nhánh đang quản lý. |
 | Role_GiamDoc | Xem nhân sự và lương hiện hành toàn hệ thống. Giám đốc là vai trò ứng dụng gắn với MaNV. |
