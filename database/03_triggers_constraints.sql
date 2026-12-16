@@ -1,4 +1,4 @@
--- ============================================================================
+﻿-- ============================================================================
 -- 03_triggers_constraints.sql
 -- Muc dich: Cai dat he thong Trigger Set-based (an toan da dong) bao toan RBTV
 -- & dong bo du lieu dan xuat tren FitLifeHub_Physical_New (Tang 2 phong thu).
@@ -62,6 +62,9 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
+    -- Cho phep bo qua khi dang chay script bulk seed du lieu gia lap (TUNG-02)
+    IF CAST(SESSION_CONTEXT(N'IsBulkSeeding') AS INT) = 1 RETURN;
+
     -- 1. Cua kiem soat phai dang 'Hoạt động' (RB08, NSBR10)
     IF EXISTS (
         SELECT 1
@@ -124,7 +127,20 @@ BEGIN
                 WHERE dk.MaHV = i.MaHV
                   AND dk.TrangThai = N'Hoạt động'
                   AND CAST(i.ThoiGianVao AS DATE) BETWEEN dk.NgayBatDau AND dk.NgayKetThuc
-                  AND (dk.SoBuoiPTConLai IS NULL OR dk.SoBuoiPTConLai > 0)
+                  AND (
+                      dk.SoBuoiPTConLai IS NULL
+                      OR dk.SoBuoiPTConLai > 0
+                      OR (
+                          OBJECT_ID(N'dbo.LICH_HEN_PT', N'U') IS NOT NULL
+                          AND EXISTS (
+                              SELECT 1
+                              FROM dbo.LICH_HEN_PT lh
+                              WHERE lh.MaDK = dk.MaDK
+                                AND lh.TrangThai = N'Đã đặt'
+                                AND CAST(lh.BatDau AS DATE) = CAST(i.ThoiGianVao AS DATE)
+                          )
+                      )
+                  )
                   AND dvcn.TuLuc <= i.ThoiGianVao
                   AND (dvcn.DenLuc IS NULL OR i.ThoiGianVao < dvcn.DenLuc)
             )
@@ -146,7 +162,20 @@ BEGIN
                 WHERE dk.MaHV = i.MaHV
                   AND dk.TrangThai = N'Hoạt động'
                   AND CAST(i.ThoiGianVao AS DATE) BETWEEN dk.NgayBatDau AND dk.NgayKetThuc
-                  AND (dk.SoBuoiPTConLai IS NULL OR dk.SoBuoiPTConLai > 0)
+                  AND (
+                      dk.SoBuoiPTConLai IS NULL
+                      OR dk.SoBuoiPTConLai > 0
+                      OR (
+                          OBJECT_ID(N'dbo.LICH_HEN_PT', N'U') IS NOT NULL
+                          AND EXISTS (
+                              SELECT 1
+                              FROM dbo.LICH_HEN_PT lh
+                              WHERE lh.MaDK = dk.MaDK
+                                AND lh.TrangThai = N'Đã đặt'
+                                AND CAST(lh.BatDau AS DATE) = CAST(i.ThoiGianVao AS DATE)
+                          )
+                      )
+                  )
             )
         )
         BEGIN
@@ -253,7 +282,21 @@ END;
 GO
 
 -- ----------------------------------------------------------------------------
--- 1.4. TRG_DANG_KY_GOI_ImmutableFK
+-- 1.4. TRG_CHECK_IN_BlockDelete (NSBR12 - Khong xoa cung lich su Check-in)
+-- ----------------------------------------------------------------------------
+CREATE OR ALTER TRIGGER dbo.TRG_CHECK_IN_BlockDelete
+ON dbo.CHECK_IN
+AFTER DELETE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    RAISERROR (N'[NSBR12] Khong duoc xoa cung du lieu lich su Check-in.', 16, 1);
+    ROLLBACK TRANSACTION;
+END;
+GO
+
+-- ----------------------------------------------------------------------------
+-- 1.5. TRG_DANG_KY_GOI_ImmutableFK
 --  - Bao ve cac cot FK/phi chuan hoa (MaHV, MaGoi, MaLoaiDV, MaHD, MaCTHD)
 --    khong bi sua sau khi da phat sinh DANG_KY_GOI.
 -- ----------------------------------------------------------------------------
