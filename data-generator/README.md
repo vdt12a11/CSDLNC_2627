@@ -9,3 +9,7 @@ Thư mục chứa script Python sinh dữ liệu giả xác định (đảm bả
 * `LICH_SU_TON_KHO`: `>= 80.000 dòng` (Tuấn)
 * `HOA_DON`: `>= 180.000 dòng` trải đều nhiều quý & `CT_HOA_DON`: `>= 300.000 dòng` (Tài)
 * `validate_integrity.sql`: Kiểm chứng toàn bộ RBTV trả về `0` lỗi sau khi nạp dữ liệu.
+
+## HIEU-02 · Hội viên và nhân sự
+
+Chạy `python generate_hieu.py` trong thư mục này để sinh dữ liệu cho hai CSDL thử. Xem [hướng dẫn nạp, kiểm tra và quy ước mã](HIEU_02.md) trước khi nạp dữ liệu cho các phân hệ khác.
