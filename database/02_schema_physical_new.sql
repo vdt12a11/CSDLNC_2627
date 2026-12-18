@@ -27,11 +27,148 @@ GO
 -- ============================================================================
 
 -- ----------------------------------------------------------------------------
--- [SLICE 3 - HIEU: HOI VIEN, CHI NHANH, NHAN SU, TAI KHOAN] (Placeholder cho HIEU-01)
--- Luu y Composite UNIQUE can co o Slice 3 de Slice 2 gan Composite FK:
---   - LICH_SU_CONG_TAC: CONSTRAINT UQ_LSCT_CongTac_CN UNIQUE (MaCongTac, MaCN)
+-- [SLICE 3 - HIEU: HỘI VIÊN, CHI NHÁNH, NHÂN SỰ] (HIEU-01)
+-- Vật lý: thêm tài khoản và tổng chi tiêu 12 tháng do phân hệ hóa đơn cập nhật.
 -- ----------------------------------------------------------------------------
+CREATE TABLE dbo.HANG_HOI_VIEN (
+    MaHang        VARCHAR(20)    NOT NULL,
+    TenHang       NVARCHAR(20)   NOT NULL,
+    NguongChiTieu DECIMAL(18,2)  NOT NULL,
+    CONSTRAINT PK_HANG_HOI_VIEN PRIMARY KEY CLUSTERED (MaHang),
+    CONSTRAINT UQ_HANG_HOI_VIEN_Ten UNIQUE (TenHang),
+    CONSTRAINT UQ_HANG_HOI_VIEN_Nguong UNIQUE (NguongChiTieu),
+    CONSTRAINT CK_HANG_HOI_VIEN_HV04 CHECK (
+           (MaHang = 'SILVER'   AND TenHang = N'Silver'   AND NguongChiTieu = 0)
+        OR (MaHang = 'GOLD'     AND TenHang = N'Gold'     AND NguongChiTieu = 10000000)
+        OR (MaHang = 'PLATINUM' AND TenHang = N'Platinum' AND NguongChiTieu = 30000000)
+    )
+);
 
+INSERT dbo.HANG_HOI_VIEN (MaHang, TenHang, NguongChiTieu)
+VALUES ('SILVER', N'Silver', 0), ('GOLD', N'Gold', 10000000), ('PLATINUM', N'Platinum', 30000000);
+GO
+
+CREATE TABLE dbo.HOI_VIEN (
+    MaHV          VARCHAR(20)   NOT NULL,
+    HoTen         NVARCHAR(100) NOT NULL,
+    SDT           VARCHAR(15)   NOT NULL,
+    Email         NVARCHAR(254) NULL,
+    CCCD          VARCHAR(20)   NOT NULL,
+    GioiTinh      NVARCHAR(10)  NULL,
+    NgaySinh      DATE          NULL,
+    NgayDangKy    DATE          NOT NULL CONSTRAINT DF_HOI_VIEN_NgayDK DEFAULT (CONVERT(DATE, SYSDATETIME())),
+    TrangThai     NVARCHAR(20)  NOT NULL CONSTRAINT DF_HOI_VIEN_TrangThai DEFAULT (N'Hoạt động'),
+    DiemLoyalty   INT           NOT NULL CONSTRAINT DF_HOI_VIEN_Diem DEFAULT (0),
+    ChiTieu12ThangHienTai DECIMAL(18,2) NOT NULL CONSTRAINT DF_HOI_VIEN_ChiTieu DEFAULT (0)
+        CONSTRAINT CK_HOI_VIEN_ChiTieu CHECK (ChiTieu12ThangHienTai >= 0),
+    MaHang        VARCHAR(20)   NOT NULL CONSTRAINT DF_HOI_VIEN_MaHang DEFAULT ('SILVER'),
+    CONSTRAINT PK_HOI_VIEN PRIMARY KEY CLUSTERED (MaHV),
+    CONSTRAINT UQ_HOI_VIEN_CCCD UNIQUE (CCCD),
+    CONSTRAINT UQ_HOI_VIEN_SDT UNIQUE (SDT),
+    CONSTRAINT CK_HOI_VIEN_HoSo CHECK (LEN(HoTen) > 0 AND LEN(CCCD) > 0 AND LEN(SDT) > 0),
+    CONSTRAINT CK_HOI_VIEN_Ngay CHECK (NgaySinh IS NULL OR NgaySinh <= NgayDangKy),
+    CONSTRAINT CK_HOI_VIEN_TrangThai CHECK (TrangThai IN (N'Hoạt động', N'Tạm khóa', N'Ngừng hoạt động')),
+    CONSTRAINT CK_HOI_VIEN_Diem CHECK (DiemLoyalty >= 0)
+);
+GO
+
+CREATE TABLE dbo.CHI_NHANH (
+    MaCN         VARCHAR(20)   NOT NULL,
+    TenCN        NVARCHAR(150) NOT NULL,
+    DiaChi       NVARCHAR(255) NOT NULL,
+    SDT          VARCHAR(15)   NOT NULL,
+    GioMoCua     TIME(0)       NOT NULL,
+    GioDongCua   TIME(0)       NOT NULL,
+    SucChuaToiDa INT           NOT NULL,
+    TrangThai    NVARCHAR(30)  NOT NULL CONSTRAINT DF_CHI_NHANH_TrangThai DEFAULT (N'Hoạt động'),
+    CONSTRAINT PK_CHI_NHANH PRIMARY KEY CLUSTERED (MaCN),
+    CONSTRAINT CK_CHI_NHANH_LienHe CHECK (LEN(TenCN) > 0 AND LEN(DiaChi) > 0 AND LEN(SDT) > 0),
+    CONSTRAINT CK_CHI_NHANH_Gio CHECK (GioMoCua < GioDongCua),
+    CONSTRAINT CK_CHI_NHANH_SucChua CHECK (SucChuaToiDa > 0),
+    CONSTRAINT CK_CHI_NHANH_TrangThai CHECK (TrangThai IN (N'Hoạt động', N'Tạm ngưng', N'Ngừng hoạt động'))
+);
+GO
+
+-- NSBR02, NSBR09. NULL ở DenLuc nghĩa là chưa xác định ngày ngừng cung cấp.
+CREATE TABLE dbo.DICH_VU_CHI_NHANH (
+    MaCungCap VARCHAR(20)  NOT NULL,
+    MaCN      VARCHAR(20)  NOT NULL,
+    MaLoaiDV  VARCHAR(20)  NOT NULL,
+    TuLuc     DATETIME2(0) NOT NULL,
+    DenLuc    DATETIME2(0) NULL,
+    CONSTRAINT PK_DICH_VU_CHI_NHANH PRIMARY KEY CLUSTERED (MaCungCap),
+    CONSTRAINT UQ_DVCN_CN_Loai_Tu UNIQUE (MaCN, MaLoaiDV, TuLuc),
+    CONSTRAINT CK_DVCN_Khoang CHECK (DenLuc IS NULL OR TuLuc < DenLuc)
+);
+GO
+
+-- Chức vụ tại một thời điểm luôn lấy từ LICH_SU_CONG_TAC, kể cả khi đã điều chuyển.
+CREATE TABLE dbo.NHAN_VIEN (
+    MaNV             VARCHAR(20)   NOT NULL,
+    HoTen            NVARCHAR(100) NOT NULL,
+    SDT              VARCHAR(15)   NOT NULL,
+    ChucVu           NVARCHAR(40)  NOT NULL,
+    ThoiDiemVaoLam   DATETIME2(0)  NOT NULL,
+    ThoiDiemNghiViec DATETIME2(0)  NULL,
+    CONSTRAINT PK_NHAN_VIEN PRIMARY KEY CLUSTERED (MaNV),
+    CONSTRAINT CK_NHAN_VIEN_HoSo CHECK (LEN(HoTen) > 0 AND LEN(SDT) > 0),
+    CONSTRAINT CK_NHAN_VIEN_ChucVu CHECK (ChucVu IN (N'HLV', N'Lễ tân', N'Quản lý chi nhánh', N'Nhân viên bán hàng')),
+    CONSTRAINT CK_NHAN_VIEN_ThoiDiem CHECK (ThoiDiemNghiViec IS NULL OR ThoiDiemNghiViec > ThoiDiemVaoLam)
+);
+GO
+
+CREATE TABLE dbo.LICH_SU_CONG_TAC (
+    MaCongTac VARCHAR(20)   NOT NULL,
+    MaNV      VARCHAR(20)   NOT NULL,
+    MaCN      VARCHAR(20)   NOT NULL,
+    ChucVu    NVARCHAR(40)  NOT NULL,
+    TuLuc     DATETIME2(0)  NOT NULL,
+    DenLuc    DATETIME2(0)  NULL,
+    LyDo      NVARCHAR(255) NULL,
+    CONSTRAINT PK_LICH_SU_CONG_TAC PRIMARY KEY CLUSTERED (MaCongTac),
+    -- Khóa đích cho (MaCongTacSnapshot, MaCN) của LICH_HEN_PT.
+    CONSTRAINT UQ_LSCT_CongTac_CN UNIQUE (MaCongTac, MaCN),
+    CONSTRAINT UQ_LSCT_NV_Tu UNIQUE (MaNV, TuLuc),
+    CONSTRAINT CK_LSCT_Khoang CHECK (DenLuc IS NULL OR TuLuc < DenLuc),
+    CONSTRAINT CK_LSCT_ChucVu CHECK (ChucVu IN (N'HLV', N'Lễ tân', N'Quản lý chi nhánh', N'Nhân viên bán hàng'))
+);
+GO
+
+CREATE TABLE dbo.LICH_SU_LUONG (
+    MaLuong         VARCHAR(20)   NOT NULL,
+    MaNV            VARCHAR(20)   NOT NULL,
+    TuLuc           DATETIME2(0)  NOT NULL,
+    DenLuc          DATETIME2(0)  NULL,
+    LuongCoBan      DECIMAL(18,2) NOT NULL,
+    DonGiaHoaHongPT DECIMAL(18,2) NOT NULL CONSTRAINT DF_LSL_HoaHong DEFAULT (0),
+    CONSTRAINT PK_LICH_SU_LUONG PRIMARY KEY CLUSTERED (MaLuong),
+    CONSTRAINT UQ_LSL_NV_Tu UNIQUE (MaNV, TuLuc),
+    CONSTRAINT CK_LSL_Khoang CHECK (DenLuc IS NULL OR TuLuc < DenLuc),
+    CONSTRAINT CK_LSL_SoTien CHECK (LuongCoBan >= 0 AND DonGiaHoaHongPT >= 0)
+);
+GO
+
+-- TenDangNhap trùng tên database user khi dùng các view cá nhân ở 06.
+-- Ứng dụng chỉ gửi chuỗi hash đã mã hóa kèm tham số và salt, không gửi mật khẩu thô.
+CREATE TABLE dbo.TAI_KHOAN (
+    MaTK        VARCHAR(20)    NOT NULL,
+    TenDangNhap NVARCHAR(128)  NOT NULL,
+    MatKhauHash VARCHAR(255)   NOT NULL,
+    VaiTro      NVARCHAR(40)   NOT NULL,
+    MaHV        VARCHAR(20)    NULL,
+    MaNV        VARCHAR(20)    NULL,
+    TrangThai   NVARCHAR(20)   NOT NULL CONSTRAINT DF_TAI_KHOAN_TrangThai DEFAULT (N'Hoạt động'),
+    CONSTRAINT PK_TAI_KHOAN PRIMARY KEY CLUSTERED (MaTK),
+    CONSTRAINT UQ_TAI_KHOAN_TenDangNhap UNIQUE (TenDangNhap),
+    CONSTRAINT CK_TAI_KHOAN_ThongTin CHECK (LEN(TenDangNhap) > 0 AND LEN(MatKhauHash) > 0),
+    CONSTRAINT CK_TAI_KHOAN_TrangThai CHECK (TrangThai IN (N'Hoạt động', N'Đã khóa')),
+    CONSTRAINT CK_TAI_KHOAN_ChuSoHuu CHECK (
+           (VaiTro = N'Hội viên' AND MaHV IS NOT NULL AND MaNV IS NULL)
+        OR (VaiTro IN (N'Lễ tân', N'HLV', N'Quản lý chi nhánh', N'Giám đốc')
+            AND MaNV IS NOT NULL AND MaHV IS NULL)
+    )
+);
+GO
 
 -- ----------------------------------------------------------------------------
 -- [SLICE 1 - TUNG: CUA KIEM SOAT, DANG KY GOI, CHECK_IN, BANG RUT TRICH LAP DAY]
@@ -287,6 +424,26 @@ GO
 -- ============================================================================
 -- PHAN B: KHOA NGOAI & COMPOSITE FOREIGN KEYS (TANG 1 PHONG THU DI THUONG)
 -- ============================================================================
+
+-- ----------------------------------------------------------------------------
+-- [SLICE 3 - HIEU: FOREIGN KEYS] NSBR12. Không xóa dây chuyền dữ liệu lịch sử.
+ALTER TABLE dbo.HOI_VIEN ADD CONSTRAINT FK_HOI_VIEN_HANG
+    FOREIGN KEY (MaHang) REFERENCES dbo.HANG_HOI_VIEN (MaHang) ON DELETE NO ACTION;
+ALTER TABLE dbo.DICH_VU_CHI_NHANH ADD CONSTRAINT FK_DVCN_CN
+    FOREIGN KEY (MaCN) REFERENCES dbo.CHI_NHANH (MaCN) ON DELETE NO ACTION;
+ALTER TABLE dbo.DICH_VU_CHI_NHANH ADD CONSTRAINT FK_DVCN_LOAI
+    FOREIGN KEY (MaLoaiDV) REFERENCES dbo.LOAI_DICH_VU (MaLoaiDV) ON DELETE NO ACTION;
+ALTER TABLE dbo.LICH_SU_CONG_TAC ADD CONSTRAINT FK_LSCT_NV
+    FOREIGN KEY (MaNV) REFERENCES dbo.NHAN_VIEN (MaNV) ON DELETE NO ACTION;
+ALTER TABLE dbo.LICH_SU_CONG_TAC ADD CONSTRAINT FK_LSCT_CN
+    FOREIGN KEY (MaCN) REFERENCES dbo.CHI_NHANH (MaCN) ON DELETE NO ACTION;
+ALTER TABLE dbo.LICH_SU_LUONG ADD CONSTRAINT FK_LSL_NV
+    FOREIGN KEY (MaNV) REFERENCES dbo.NHAN_VIEN (MaNV) ON DELETE NO ACTION;
+ALTER TABLE dbo.TAI_KHOAN ADD CONSTRAINT FK_TAI_KHOAN_HV
+    FOREIGN KEY (MaHV) REFERENCES dbo.HOI_VIEN (MaHV) ON DELETE NO ACTION;
+ALTER TABLE dbo.TAI_KHOAN ADD CONSTRAINT FK_TAI_KHOAN_NV
+    FOREIGN KEY (MaNV) REFERENCES dbo.NHAN_VIEN (MaNV) ON DELETE NO ACTION;
+GO
 
 -- ----------------------------------------------------------------------------
 -- [SLICE 1 - TUNG: FOREIGN KEYS]
