@@ -79,10 +79,42 @@ CREATE TABLE dbo.CHECK_IN (
 GO
 
 -- ----------------------------------------------------------------------------
--- [SLICE 4 - TAI: HOA DON, CT_HOA_DON] (Placeholder cho TAI-01)
--- Cac bang: HOA_DON, CT_HOA_DON
+-- [SLICE 4 - TAI: HOA DON, CT_HOA_DON] (TAI-01)
 -- ----------------------------------------------------------------------------
+-- Hoa don luu tong tien truoc giam gia; tong chi tiet phai duoc dong bo
+-- voi TongTien trong cung giao dich nghiep vu.
+CREATE TABLE dbo.HOA_DON (
+    MaHD                VARCHAR(20)     NOT NULL,
+    MaHV                VARCHAR(20)     NOT NULL,
+    MaNVLap             VARCHAR(20)     NOT NULL,
+    MaCN                VARCHAR(20)     NOT NULL,
+    NgayLap             DATETIME2(0)    NOT NULL CONSTRAINT DF_HOA_DON_NgayLap DEFAULT (SYSDATETIME()),
+    TongTien            DECIMAL(18, 2)  NOT NULL CONSTRAINT DF_HOA_DON_TongTien DEFAULT (0),
+    GiamGia             DECIMAL(18, 2)  NOT NULL CONSTRAINT DF_HOA_DON_GiamGia DEFAULT (0),
+    HinhThucThanhToan   NVARCHAR(20)    NOT NULL,
+    TrangThai           NVARCHAR(20)    NOT NULL CONSTRAINT DF_HOA_DON_TrangThai DEFAULT (N'Chờ thanh toán'),
+    CONSTRAINT PK_HOA_DON PRIMARY KEY CLUSTERED (MaHD),
+    CONSTRAINT CK_HOA_DON_TongTien CHECK (TongTien >= 0),
+    CONSTRAINT CK_HOA_DON_GiamGia CHECK (GiamGia >= 0 AND GiamGia <= TongTien),
+    CONSTRAINT CK_HOA_DON_HinhThucThanhToan CHECK (HinhThucThanhToan IN (N'Tiền mặt', N'VNPay', N'Thẻ')),
+    CONSTRAINT CK_HOA_DON_TrangThai CHECK (TrangThai IN (N'Chờ thanh toán', N'Đã thanh toán', N'Đã hủy', N'Đã hoàn tiền'))
+);
+GO
 
+-- ThanhTien duoc tinh tu SoLuong va DonGiaBan khi truy van, tranh luu trung du lieu.
+CREATE TABLE dbo.CT_HOA_DON (
+    MaHD        VARCHAR(20)     NOT NULL,
+    MaCTHD      INT             NOT NULL,
+    MaGoi       VARCHAR(20)     NULL,
+    MaSP        VARCHAR(20)     NULL,
+    SoLuong     INT             NOT NULL,
+    DonGiaBan   DECIMAL(18, 2)  NOT NULL,
+    CONSTRAINT PK_CT_HOA_DON PRIMARY KEY CLUSTERED (MaHD, MaCTHD),
+    CONSTRAINT CK_CT_HOA_DON_DoiTuong CHECK ((MaGoi IS NOT NULL AND MaSP IS NULL) OR (MaGoi IS NULL AND MaSP IS NOT NULL)),
+    CONSTRAINT CK_CT_HOA_DON_SoLuong CHECK (SoLuong > 0),
+    CONSTRAINT CK_CT_HOA_DON_DonGiaBan CHECK (DonGiaBan >= 0)
+);
+GO
 
 -- ----------------------------------------------------------------------------
 -- [SLICE 2 - TUAN: DICH VU, SAN PHAM, TON KHO & DAT LICH PT] (TUAN-01)
@@ -208,18 +240,52 @@ BEGIN
         FOREIGN KEY (MaCN) REFERENCES dbo.CHI_NHANH (MaCN);
 END;
 
-IF OBJECT_ID(N'dbo.CT_HOA_DON', N'U') IS NOT NULL
-BEGIN
-    ALTER TABLE dbo.DANG_KY_GOI
-        ADD CONSTRAINT FK_DANG_KY_GOI_CT_HOA_DON
-        FOREIGN KEY (MaHD, MaCTHD) REFERENCES dbo.CT_HOA_DON (MaHD, MaCTHD);
-END;
+ALTER TABLE dbo.DANG_KY_GOI
+    ADD CONSTRAINT FK_DANG_KY_GOI_CT_HOA_DON
+    FOREIGN KEY (MaHD, MaCTHD) REFERENCES dbo.CT_HOA_DON (MaHD, MaCTHD);
 
 IF OBJECT_ID(N'dbo.HOI_VIEN', N'U') IS NOT NULL
 BEGIN
     ALTER TABLE dbo.CHECK_IN
         ADD CONSTRAINT FK_CHECK_IN_HOI_VIEN
         FOREIGN KEY (MaHV) REFERENCES dbo.HOI_VIEN (MaHV);
+END;
+GO
+
+-- ----------------------------------------------------------------------------
+-- [SLICE 4 - TAI: FOREIGN KEYS]
+-- ----------------------------------------------------------------------------
+ALTER TABLE dbo.CT_HOA_DON
+    ADD CONSTRAINT FK_CT_HOA_DON_HOA_DON
+    FOREIGN KEY (MaHD) REFERENCES dbo.HOA_DON (MaHD);
+
+ALTER TABLE dbo.CT_HOA_DON
+    ADD CONSTRAINT FK_CT_HOA_DON_GOI_DICH_VU
+    FOREIGN KEY (MaGoi) REFERENCES dbo.GOI_DICH_VU (MaGoi);
+
+ALTER TABLE dbo.CT_HOA_DON
+    ADD CONSTRAINT FK_CT_HOA_DON_SAN_PHAM
+    FOREIGN KEY (MaSP) REFERENCES dbo.SAN_PHAM_BAN_LE (MaSP);
+
+IF OBJECT_ID(N'dbo.HOI_VIEN', N'U') IS NOT NULL
+BEGIN
+    ALTER TABLE dbo.HOA_DON
+        ADD CONSTRAINT FK_HOA_DON_HOI_VIEN
+        FOREIGN KEY (MaHV) REFERENCES dbo.HOI_VIEN (MaHV);
+END;
+
+IF OBJECT_ID(N'dbo.NHAN_VIEN', N'U') IS NOT NULL
+BEGIN
+    ALTER TABLE dbo.HOA_DON
+        ADD CONSTRAINT FK_HOA_DON_NHAN_VIEN
+        FOREIGN KEY (MaNVLap) REFERENCES dbo.NHAN_VIEN (MaNV);
+END;
+
+IF OBJECT_ID(N'dbo.CHI_NHANH', N'U') IS NOT NULL
+BEGIN
+    ALTER TABLE dbo.HOA_DON
+        ADD CONSTRAINT FK_HOA_DON_CHI_NHANH
+        FOREIGN KEY (MaCN) REFERENCES dbo.CHI_NHANH (MaCN);
 END;
 GO
 

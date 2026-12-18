@@ -756,5 +756,262 @@ GO
 
 -- ============================================================================
 -- [SLICE 4 - TAI: TRIGGERS HOA_DON, CT_HOA_DON, LOYALTY]
--- (Placeholder cho TAI-01)
 -- ============================================================================
+
+-- ----------------------------------------------------------------------------
+-- 4.1. TRG_CT_HOA_DON_UpdateInvoiceTotal (HDBR02, HDBR03)
+--  - Dong bo TongTien tu cac dong chi tiet khi hoa don con cho thanh toan.
+--  - Khong cho sua dong chi tiet sau khi hoa don da duoc xu ly.
+-- ----------------------------------------------------------------------------
+CREATE OR ALTER TRIGGER dbo.TRG_CT_HOA_DON_UpdateInvoiceTotal
+ON dbo.CT_HOA_DON
+AFTER INSERT, UPDATE, DELETE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF CAST(SESSION_CONTEXT(N'IsBulkSeeding') AS INT) = 1 RETURN;
+
+    DECLARE @HoaDonAnhHuong TABLE (MaHD VARCHAR(20) NOT NULL PRIMARY KEY);
+    INSERT INTO @HoaDonAnhHuong (MaHD)
+    SELECT MaHD FROM inserted
+    UNION
+    SELECT MaHD FROM deleted;
+
+    IF EXISTS (
+        SELECT 1
+        FROM @HoaDonAnhHuong a
+        JOIN dbo.HOA_DON hd ON hd.MaHD = a.MaHD
+        WHERE hd.TrangThai <> N'Chờ thanh toán'
+    )
+    BEGIN
+        RAISERROR (N'[HDBR] Khong duoc sua dong chi tiet sau khi hoa don da duoc xu ly.', 16, 1);
+        ROLLBACK TRANSACTION;
+        RETURN;
+    END;
+
+    UPDATE hd
+    SET hd.TongTien = COALESCE(t.TongTien, 0)
+    FROM dbo.HOA_DON hd
+    JOIN @HoaDonAnhHuong a ON a.MaHD = hd.MaHD
+    OUTER APPLY (
+        SELECT SUM(ct.ThanhTien) AS TongTien
+        FROM dbo.CT_HOA_DON ct
+        WHERE ct.MaHD = hd.MaHD
+    ) t
+    WHERE hd.TongTien <> COALESCE(t.TongTien, 0);
+END;
+GO
+
+-- ----------------------------------------------------------------------------
+-- 4.2. TRG_HOA_DON_UpdateLoyaltyAndRevenue (HV04, HV05, HDBR05)
+--  - Cap nhat chi tieu thang va doanh thu ngay theo thay doi trang thai hoa don.
+--  - Hoan tien dao nguoc dung mot lan phan chi tieu/doanh thu cua hoa don.
+--  - Tinh lai hang theo cua so 12 thang; thang dau cua cua so duoc doc theo
+--    ngay tu HOA_DON de khong lam sai ket qua do gom theo thang.
+-- ----------------------------------------------------------------------------
+CREATE OR ALTER TRIGGER dbo.TRG_HOA_DON_UpdateLoyaltyAndRevenue
+ON dbo.HOA_DON
+AFTER INSERT, UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF CAST(SESSION_CONTEXT(N'IsBulkSeeding') AS INT) = 1 RETURN;
+
+    IF EXISTS (
+        SELECT 1
+        FROM inserted i
+        JOIN deleted d ON d.MaHD = i.MaHD
+        WHERE (d.TrangThai = N'Chờ thanh toán' AND i.TrangThai NOT IN (N'Chờ thanh toán', N'Đã thanh toán', N'Đã hủy'))
+           OR (d.TrangThai = N'Đã thanh toán' AND i.TrangThai NOT IN (N'Đã thanh toán', N'Đã hoàn tiền'))
+           OR (d.TrangThai IN (N'Đã hủy', N'Đã hoàn tiền') AND i.TrangThai <> d.TrangThai)
+    )
+    BEGIN
+        RAISERROR (N'[HDBR] Chuyen trang thai hoa don khong hop le.', 16, 1);
+        ROLLBACK TRANSACTION;
+        RETURN;
+    END;
+
+    IF EXISTS (
+        SELECT 1
+        FROM inserted i
+        JOIN deleted d ON d.MaHD = i.MaHD
+        WHERE d.TrangThai IN (N'Đã thanh toán', N'Đã hoàn tiền')
+          AND (i.MaHV <> d.MaHV OR i.MaNVLap <> d.MaNVLap OR i.MaCN <> d.MaCN
+               OR i.NgayLap <> d.NgayLap OR i.TongTien <> d.TongTien
+               OR i.GiamGia <> d.GiamGia OR i.HinhThucThanhToan <> d.HinhThucThanhToan)
+    )
+    BEGIN
+        RAISERROR (N'[HDBR] Khong duoc sua thong tin hoa don da thanh toan/hoan tien.', 16, 1);
+        ROLLBACK TRANSACTION;
+        RETURN;
+    END;
+
+    IF EXISTS (
+        SELECT 1
+        FROM inserted i
+        OUTER APPLY (
+            SELECT COUNT_BIG(*) AS SoDong, SUM(ct.ThanhTien) AS TongChiTiet
+            FROM dbo.CT_HOA_DON ct WHERE ct.MaHD = i.MaHD
+        ) t
+        WHERE i.TrangThai = N'Đã thanh toán'
+          AND (t.SoDong = 0 OR COALESCE(t.TongChiTiet, 0) <> i.TongTien)
+    )
+    BEGIN
+        RAISERROR (N'[HDBR] Hoa don thanh toan phai co chi tiet va TongTien phai khop.', 16, 1);
+        ROLLBACK TRANSACTION;
+        RETURN;
+    END;
+
+    DECLARE @ChiTieuDelta TABLE (
+        MaHV VARCHAR(20) NOT NULL,
+        Thang DATE NOT NULL,
+        SoTien DECIMAL(38, 2) NOT NULL,
+        PRIMARY KEY (MaHV, Thang)
+    );
+    INSERT INTO @ChiTieuDelta (MaHV, Thang, SoTien)
+    SELECT d.MaHV, DATEFROMPARTS(YEAR(d.NgayLap), MONTH(d.NgayLap), 1), SUM(d.SoTien)
+    FROM (
+        SELECT MaHV, NgayLap, -SoTienThucTra AS SoTien FROM deleted WHERE TrangThai = N'Đã thanh toán'
+        UNION ALL
+        SELECT MaHV, NgayLap, SoTienThucTra FROM inserted WHERE TrangThai = N'Đã thanh toán'
+    ) d
+    GROUP BY d.MaHV, DATEFROMPARTS(YEAR(d.NgayLap), MONTH(d.NgayLap), 1)
+    HAVING SUM(d.SoTien) <> 0;
+
+    DECLARE @DoanhThuDelta TABLE (
+        Ngay DATE NOT NULL,
+        MaCN VARCHAR(20) NOT NULL,
+        SoHoaDon INT NOT NULL,
+        TongTienHang DECIMAL(38, 2) NOT NULL,
+        TongGiamGia DECIMAL(38, 2) NOT NULL,
+        PRIMARY KEY (Ngay, MaCN)
+    );
+    INSERT INTO @DoanhThuDelta (Ngay, MaCN, SoHoaDon, TongTienHang, TongGiamGia)
+    SELECT d.Ngay, d.MaCN, SUM(d.SoHoaDon), SUM(d.TongTienHang), SUM(d.TongGiamGia)
+    FROM (
+        SELECT CAST(NgayLap AS DATE) AS Ngay, MaCN, -1 AS SoHoaDon,
+               -TongTien AS TongTienHang, -GiamGia AS TongGiamGia
+        FROM deleted WHERE TrangThai = N'Đã thanh toán'
+        UNION ALL
+        SELECT CAST(NgayLap AS DATE), MaCN, 1, TongTien, GiamGia
+        FROM inserted WHERE TrangThai = N'Đã thanh toán'
+    ) d
+    GROUP BY d.Ngay, d.MaCN
+    HAVING SUM(d.SoHoaDon) <> 0 OR SUM(d.TongTienHang) <> 0 OR SUM(d.TongGiamGia) <> 0;
+
+    IF EXISTS (
+        SELECT 1 FROM @ChiTieuDelta d
+        WHERE d.SoTien < 0 AND NOT EXISTS (
+            SELECT 1 FROM dbo.CHI_TIEU_THANG_HOI_VIEN s WITH (UPDLOCK, HOLDLOCK)
+            WHERE s.MaHV = d.MaHV AND s.Thang = d.Thang
+        )
+    )
+    BEGIN
+        RAISERROR (N'[HDBR] Thieu dong chi tieu thang de tru giao dich cu.', 16, 1);
+        ROLLBACK TRANSACTION;
+        RETURN;
+    END;
+
+    UPDATE s WITH (UPDLOCK, SERIALIZABLE)
+    SET s.TongChiTieu = s.TongChiTieu + d.SoTien
+    FROM dbo.CHI_TIEU_THANG_HOI_VIEN s
+    JOIN @ChiTieuDelta d ON d.MaHV = s.MaHV AND d.Thang = s.Thang;
+
+    INSERT INTO dbo.CHI_TIEU_THANG_HOI_VIEN (MaHV, Thang, TongChiTieu)
+    SELECT d.MaHV, d.Thang, d.SoTien
+    FROM @ChiTieuDelta d
+    WHERE d.SoTien > 0 AND NOT EXISTS (
+        SELECT 1 FROM dbo.CHI_TIEU_THANG_HOI_VIEN s WITH (UPDLOCK, HOLDLOCK)
+        WHERE s.MaHV = d.MaHV AND s.Thang = d.Thang
+    );
+
+    IF EXISTS (
+        SELECT 1 FROM @DoanhThuDelta d
+        WHERE d.SoHoaDon < 0 AND NOT EXISTS (
+            SELECT 1 FROM dbo.THONG_KE_DOANH_THU s WITH (UPDLOCK, HOLDLOCK)
+            WHERE s.Ngay = d.Ngay AND s.MaCN = d.MaCN
+        )
+    )
+    BEGIN
+        RAISERROR (N'[HDBR] Thieu dong doanh thu ngay de tru giao dich cu.', 16, 1);
+        ROLLBACK TRANSACTION;
+        RETURN;
+    END;
+
+    UPDATE s WITH (UPDLOCK, SERIALIZABLE)
+    SET s.SoHoaDonThanhToan = s.SoHoaDonThanhToan + d.SoHoaDon,
+        s.TongTienHang = s.TongTienHang + d.TongTienHang,
+        s.TongGiamGia = s.TongGiamGia + d.TongGiamGia
+    FROM dbo.THONG_KE_DOANH_THU s
+    JOIN @DoanhThuDelta d ON d.Ngay = s.Ngay AND d.MaCN = s.MaCN;
+
+    INSERT INTO dbo.THONG_KE_DOANH_THU (Ngay, MaCN, SoHoaDonThanhToan, TongTienHang, TongGiamGia)
+    SELECT d.Ngay, d.MaCN, d.SoHoaDon, d.TongTienHang, d.TongGiamGia
+    FROM @DoanhThuDelta d
+    WHERE d.SoHoaDon > 0 AND NOT EXISTS (
+        SELECT 1 FROM dbo.THONG_KE_DOANH_THU s WITH (UPDLOCK, HOLDLOCK)
+        WHERE s.Ngay = d.Ngay AND s.MaCN = d.MaCN
+    );
+
+    IF OBJECT_ID(N'dbo.HOI_VIEN', N'U') IS NOT NULL
+    BEGIN
+        DECLARE @DiemDelta TABLE (MaHV VARCHAR(20) NOT NULL PRIMARY KEY, Diem BIGINT NOT NULL);
+        INSERT INTO @DiemDelta (MaHV, Diem)
+        SELECT d.MaHV, SUM(d.Diem)
+        FROM (
+            SELECT MaHV, -CONVERT(BIGINT, FLOOR(SoTienThucTra / 100000.0)) AS Diem
+            FROM deleted WHERE TrangThai = N'Đã thanh toán'
+            UNION ALL
+            SELECT MaHV, CONVERT(BIGINT, FLOOR(SoTienThucTra / 100000.0))
+            FROM inserted WHERE TrangThai = N'Đã thanh toán'
+        ) d
+        GROUP BY d.MaHV
+        HAVING SUM(d.Diem) <> 0;
+
+        UPDATE hv
+        SET hv.DiemLoyalty = hv.DiemLoyalty + d.Diem
+        FROM dbo.HOI_VIEN hv
+        JOIN @DiemDelta d ON d.MaHV = hv.MaHV;
+
+        IF OBJECT_ID(N'dbo.HANG_HOI_VIEN', N'U') IS NOT NULL
+        BEGIN
+            DECLARE @LucTinh DATETIME2(0) = SYSDATETIME();
+            DECLARE @Moc12Thang DATETIME2(0) = DATEADD(MONTH, -12, @LucTinh);
+            DECLARE @DauThangMoc DATE = DATEFROMPARTS(YEAR(@Moc12Thang), MONTH(@Moc12Thang), 1);
+            DECLARE @ThangTronVenDau DATE = DATEADD(MONTH, 1, @DauThangMoc);
+            DECLARE @ThangHienTai DATE = DATEFROMPARTS(YEAR(@LucTinh), MONTH(@LucTinh), 1);
+
+            ;WITH HoiVienAnhHuong AS (
+                SELECT DISTINCT MaHV FROM @ChiTieuDelta
+            ), ChiTieu12Thang AS (
+                SELECT a.MaHV,
+                       COALESCE(SUM(ct.TongChiTieu), 0) + COALESCE((
+                           SELECT SUM(hd.SoTienThucTra)
+                           FROM dbo.HOA_DON hd
+                           WHERE hd.MaHV = a.MaHV
+                             AND hd.TrangThai = N'Đã thanh toán'
+                             AND hd.NgayLap >= @Moc12Thang
+                             AND hd.NgayLap < @ThangTronVenDau
+                       ), 0) AS TongChiTieu
+                FROM HoiVienAnhHuong a
+                LEFT JOIN dbo.CHI_TIEU_THANG_HOI_VIEN ct
+                  ON ct.MaHV = a.MaHV
+                 AND ct.Thang >= @ThangTronVenDau
+                 AND ct.Thang <= @ThangHienTai
+                GROUP BY a.MaHV
+            )
+            UPDATE hv
+            SET hv.MaHang = hang.MaHang
+            FROM dbo.HOI_VIEN hv
+            JOIN ChiTieu12Thang c ON c.MaHV = hv.MaHV
+            CROSS APPLY (
+                SELECT TOP (1) h.MaHang
+                FROM dbo.HANG_HOI_VIEN h
+                WHERE h.NguongChiTieu <= c.TongChiTieu
+                ORDER BY h.NguongChiTieu DESC
+            ) hang
+            WHERE hv.MaHang <> hang.MaHang;
+        END;
+    END;
+END;
+GO
