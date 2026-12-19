@@ -14,8 +14,6 @@ Chỉ dùng sau khi Hiếu nạp xong các bảng cha và SSMS báo `HIEU-02: PA
 | [pt_work_history.csv](pt_work_history.csv) | 660 | Tuấn tra MaNV của HLV, MaCN và MaCongTac cho lịch PT |
 | [pt_salary_history.csv](pt_salary_history.csv) | 660 | Tuấn và Tài tra đơn giá hoa hồng tại thời điểm bắt đầu tập |
 | [pt_transfer_demo.csv](pt_transfer_demo.csv) | 40 | Kiểm tra VĐ5 theo mã HLV, mã công tác, chi nhánh và hai đơn giá |
-| [package_sales.csv](package_sales.csv) | Sinh khi chạy seed hóa đơn | Tùng dùng để nạp `DANG_KY_GOI` đúng theo dòng bán gói trong `CT_HOA_DON` |
-| [retail_sales.csv](retail_sales.csv) | Sinh khi chạy seed hóa đơn | Tuấn dùng để ghi sổ kho cho sản phẩm trong hóa đơn đã thanh toán |
 
 ## Quy tắc ghép
 
@@ -23,8 +21,15 @@ Chỉ dùng sau khi Hiếu nạp xong các bảng cha và SSMS báo `HIEU-02: PA
 - Tuấn gán `LICH_HEN_PT.MaHLV` bằng `MaNV` trong lịch sử HLV. Chọn một khoảng thỏa `TuLuc <= BatDau` và `DenLuc` trống hoặc `KetThuc <= DenLuc`. Áp dụng cùng điều kiện cho dịch vụ DV04 ở chi nhánh và kiểm tra giờ mở cửa. Đối chiếu gói của hội viên với bảng đăng ký do Tùng sinh.
 - Khi chốt buổi hoàn thành, lấy `MaCongTacSnapshot` và `MaCN` trên cùng một dòng lịch sử. Lấy `DonGiaHoaHongSnapshot` từ khoảng lương có `TuLuc <= BatDau` và (`DenLuc` trống hoặc `BatDau < DenLuc`). Hai lịch sử có thể thay đổi vào hai ngày khác nhau.
 - Tài tra công tác theo giờ lập hóa đơn với cùng quy tắc nửa mở. Cột `MaCNHienTai` chỉ mô tả thời điểm cuối của bộ mẫu.
-- `package_sales.csv` có đúng các cột `MaHD, MaCTHD, MaHV, MaGoi, MaLoaiDV, NgayLap, SoLuong, TrangThaiHD`; không tự nạp đăng ký gói từ script hóa đơn để tránh chồng dữ liệu Tùng.
-- `retail_sales.csv` có `MaHD, MaCTHD, MaCN, MaSP, SoLuong, NgayLap, MaNVLap, TrangThaiHD`; ghi nhận sổ kho chỉ cho `TrangThaiHD = Đã thanh toán`, sau khi bảng tồn kho của Tuấn đã được nạp.
+
+## Dữ liệu bàn giao sau khi nạp hóa đơn
+
+`seed_invoice_backfill.py` xuất CSV UTF-8 BOM theo cặp khóa `(MaHD, MaCTHD)`. Dùng file từ đúng lần nạp DB. File chỉ có tiêu đề sẽ khiến bộ sinh đăng ký đọc được 0 dòng.
+
+| File | Thứ tự cột | Cách sử dụng |
+| --- | --- | --- |
+| `package_sales.csv` | `MaHD,MaCTHD,MaHV,MaGoi,MaLoaiDV,NgayLap,SoLuong,TrangThaiHD` | `seed_checkin_package.py` tạo số đăng ký bằng `SoLuong` cho từng dòng gói. |
+| `retail_sales.csv` | `MaHD,MaCTHD,MaCN,MaSP,SoLuong,NgayLap,MaNVLap,TrangThaiHD` | Phần kho cần dùng `MaHD` làm `MaChungTu` và đối chiếu số lượng theo chi nhánh, sản phẩm cho hóa đơn đã thanh toán. |
 
 ## Ví dụ cho HLV NV0001
 

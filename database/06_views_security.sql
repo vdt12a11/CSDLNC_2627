@@ -187,5 +187,6 @@ GO
 CREATE UNIQUE CLUSTERED INDEX IX_v_DoanhThuChiNhanhNgay
     ON dbo.v_DoanhThuChiNhanhNgay (Ngay, MaCN);
 GO
--- Doanh thu thực thu: SELECT Ngay, MaCN, TongTienHang - TongGiamGia AS DoanhThuThucTra
+-- SELECT Ngay, MaCN,
+--        CAST(TongTienHang AS DECIMAL(19,2)) - CAST(TongGiamGia AS DECIMAL(19,2)) AS DoanhThuThucTra
 -- FROM dbo.v_DoanhThuChiNhanhNgay WITH (NOEXPAND);

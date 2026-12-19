@@ -126,7 +126,6 @@ CREATE TABLE dbo.LICH_SU_CONG_TAC (
     DenLuc    DATETIME2(0)  NULL,
     LyDo      NVARCHAR(255) NULL,
     CONSTRAINT PK_LICH_SU_CONG_TAC PRIMARY KEY CLUSTERED (MaCongTac),
-    CONSTRAINT UQ_LSCT_CongTac_NV_CN_TAI UNIQUE (MaCongTac, MaNV, MaCN),
     -- Khóa đích cho (MaCongTacSnapshot, MaCN) của LICH_HEN_PT.
     CONSTRAINT UQ_LSCT_CongTac_CN UNIQUE (MaCongTac, MaCN),
     CONSTRAINT UQ_LSCT_NV_Tu UNIQUE (MaNV, TuLuc),
@@ -266,7 +265,7 @@ CREATE TABLE dbo.THONG_KE_LAP_DAY_KHUNG_GIO (
 GO
 
 -- ----------------------------------------------------------------------------
--- [SLICE 4 - TAI: HOA DON, CT_HOA_DON]
+-- [SLICE 4 - HOA_DON, CT_HOA_DON, LOYALTY, DOANH THU]
 -- ----------------------------------------------------------------------------
 -- HOA_DON giu TongTien de phuc vu giao dich va bao cao; SoTienThucTra la cot
 -- tinh persisted. PK nonclustered de 05_partitions_indexes.sql co the tao
@@ -324,8 +323,8 @@ CREATE TABLE dbo.LICH_SU_DIEM_HANG (
 GO
 
 -- Moi hoi vien co toi da mot dong tong chi tieu cho moi thang lich.
--- De xet hang theo cua so 12 thang truot, trigger dung bang nay cho cac thang
--- tron ven va doi chieu HOA_DON trong thang bi cat tai moc 12 thang.
+-- Trigger dùng tổng tháng cho các tháng trọn vẹn và đọc HOA_DON theo thời điểm
+-- trong tháng đầu và tháng cuối của khoảng 12 tháng xét hạng.
 CREATE TABLE dbo.CHI_TIEU_THANG_HOI_VIEN (
     MaHV            VARCHAR(20)     NOT NULL,
     NamThang        CHAR(6)         NOT NULL, -- YYYYMM
@@ -593,8 +592,17 @@ END;
 GO
 
 -- ----------------------------------------------------------------------------
--- [SLICE 4 - TAI: FOREIGN KEYS]
+-- [SLICE 4 - HOA_DON: FOREIGN KEYS]
 -- ----------------------------------------------------------------------------
+-- Khóa đích của hóa đơn xác định đúng nhân viên và chi nhánh của lần công tác.
+ALTER TABLE dbo.LICH_SU_CONG_TAC
+    ADD CONSTRAINT UQ_LSCT_CongTac_NV_CN UNIQUE (MaCongTac, MaNV, MaCN);
+
+ALTER TABLE dbo.HOA_DON
+    ADD CONSTRAINT FK_HOA_DON_CONG_TAC_LAP
+    FOREIGN KEY (MaCongTacLap, MaNVLap, MaCN)
+    REFERENCES dbo.LICH_SU_CONG_TAC (MaCongTac, MaNV, MaCN);
+
 ALTER TABLE dbo.CT_HOA_DON
     ADD CONSTRAINT FK_CT_HOA_DON_HOA_DON
     FOREIGN KEY (MaHD) REFERENCES dbo.HOA_DON (MaHD);
@@ -626,18 +634,7 @@ BEGIN
     ALTER TABLE dbo.HOA_DON
         ADD CONSTRAINT FK_HOA_DON_CHI_NHANH
         FOREIGN KEY (MaCN) REFERENCES dbo.CHI_NHANH (MaCN);
-END;
 
-IF OBJECT_ID(N'dbo.LICH_SU_CONG_TAC', N'U') IS NOT NULL
-BEGIN
-ALTER TABLE dbo.HOA_DON
-    ADD CONSTRAINT FK_HOA_DON_CONG_TAC_LAP
-    FOREIGN KEY (MaCongTacLap, MaNVLap, MaCN)
-    REFERENCES dbo.LICH_SU_CONG_TAC (MaCongTac, MaNV, MaCN);
-END;
-
-IF OBJECT_ID(N'dbo.CHI_NHANH', N'U') IS NOT NULL
-BEGIN
     ALTER TABLE dbo.THONG_KE_DOANH_THU_NGAY
         ADD CONSTRAINT FK_TKDT_NGAY_CHI_NHANH
         FOREIGN KEY (MaCN) REFERENCES dbo.CHI_NHANH (MaCN);

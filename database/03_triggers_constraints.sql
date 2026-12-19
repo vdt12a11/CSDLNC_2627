@@ -991,7 +991,7 @@ END;
 GO
 
 -- ============================================================================
--- [SLICE 4 - TAI: TRIGGERS HOA_DON, CT_HOA_DON, LOYALTY]
+-- [SLICE 4 - TRIGGERS HOA_DON, CT_HOA_DON, LOYALTY]
 -- ============================================================================
 
 -- ----------------------------------------------------------------------------
@@ -1019,23 +1019,14 @@ BEGIN
         JOIN dbo.HOA_DON hd ON hd.MaHD = a.MaHD
         WHERE hd.TrangThai <> N'Chờ thanh toán'
     )
-    BEGIN
-        RAISERROR (N'[HDBR] Khong duoc sua dong chi tiet sau khi hoa don da duoc xu ly.', 16, 1);
-        ROLLBACK TRANSACTION;
-        RETURN;
-    END;
+        THROW 51401, N'[HDBR] Không được sửa chi tiết hóa đơn đã xử lý.', 1;
 
     IF EXISTS (
-        SELECT d.MaHD
+        SELECT 1
         FROM deleted d
-        GROUP BY d.MaHD
-        HAVING NOT EXISTS (SELECT 1 FROM dbo.CT_HOA_DON ct WHERE ct.MaHD = d.MaHD)
+        WHERE NOT EXISTS (SELECT 1 FROM dbo.CT_HOA_DON ct WHERE ct.MaHD = d.MaHD)
     )
-    BEGIN
-        RAISERROR (N'[HDBR] Khong duoc xoa dong chi tiet cuoi cung cua hoa don da tao.', 16, 1);
-        ROLLBACK TRANSACTION;
-        RETURN;
-    END;
+        THROW 51402, N'[HDBR] Không được xóa chi tiết cuối cùng của hóa đơn.', 1;
 
     UPDATE hd
     SET hd.TongTien = COALESCE(t.TongTien, 0)
@@ -1054,8 +1045,8 @@ GO
 -- 4.2. TRG_HOA_DON_UpdateLoyaltyAndRevenue (HV04, HV05, HDBR05)
 --  - Cap nhat chi tieu thang va doanh thu ngay theo thay doi trang thai hoa don.
 --  - Hoan tien dao nguoc dung mot lan phan chi tieu/doanh thu cua hoa don.
---  - Tinh lai hang theo cua so chinh xac [thoi diem hien tai - 12 thang,
---    thoi diem hien tai], doc HOA_DON de khop moc voi seed va validator.
+--  - Xét hạng trong 12 tháng tính đến thời điểm chạy, gồm cả hai đầu.
+--    Chỉ đọc từng hóa đơn trong tháng đầu và tháng cuối.
 -- ----------------------------------------------------------------------------
 CREATE OR ALTER TRIGGER dbo.TRG_HOA_DON_UpdateLoyaltyAndRevenue
 ON dbo.HOA_DON
@@ -1065,8 +1056,11 @@ BEGIN
     SET NOCOUNT ON;
     IF CAST(SESSION_CONTEXT(N'IsBulkSeeding') AS INT) = 1 RETURN;
 
-    -- HDBR01: nhan vien phai dang duoc phan cong tai chi nhanh tren hoa don
-    -- vao thoi diem lap (LICH_SU_CONG_TAC.TuLuc/DenLuc la khoang [TuLuc, DenLuc)).
+    IF UPDATE(MaHD) AND EXISTS (SELECT 1 FROM deleted)
+        THROW 51411, N'[HDBR] Không được đổi mã hóa đơn.', 1;
+
+    -- HDBR01 yêu cầu nhân viên làm việc ở đúng chi nhánh lúc lập hóa đơn.
+    -- Khoảng công tác có tính TuLuc và loại trừ DenLuc.
     IF OBJECT_ID(N'dbo.LICH_SU_CONG_TAC', N'U') IS NOT NULL
        AND EXISTS (
            SELECT 1
@@ -1081,11 +1075,7 @@ BEGIN
                  AND (ls.DenLuc IS NULL OR i.NgayLap < ls.DenLuc)
            )
        )
-    BEGIN
-        RAISERROR (N'[HDBR01] Nhan vien khong cong tac tai chi nhanh nay vao NgayLap.', 16, 1);
-        ROLLBACK TRANSACTION;
-        RETURN;
-    END;
+        THROW 51403, N'[HDBR01] Nhân viên không công tác tại chi nhánh khi lập hóa đơn.', 1;
 
     IF EXISTS (
         SELECT 1
@@ -1093,11 +1083,7 @@ BEGIN
         JOIN dbo.HOI_VIEN hv ON hv.MaHV = i.MaHV
         WHERE i.NgayLap < CONVERT(DATETIME2(0), hv.NgayDangKy)
     )
-    BEGIN
-        RAISERROR (N'[HDBR] Ngay lap hoa don khong duoc truoc ngay hoi vien dang ky.', 16, 1);
-        ROLLBACK TRANSACTION;
-        RETURN;
-    END;
+        THROW 51404, N'[HDBR] Ngày lập hóa đơn trước ngày đăng ký hội viên.', 1;
 
     IF EXISTS (
         SELECT 1
@@ -1105,11 +1091,7 @@ BEGIN
         LEFT JOIN deleted d ON d.MaHD = i.MaHD
         WHERE d.MaHD IS NULL AND i.TrangThai <> N'Chờ thanh toán'
     )
-    BEGIN
-        RAISERROR (N'[HDBR] Hoa don moi phai bat dau o trang thai Cho thanh toan.', 16, 1);
-        ROLLBACK TRANSACTION;
-        RETURN;
-    END;
+        THROW 51405, N'[HDBR] Hóa đơn mới phải ở trạng thái Chờ thanh toán.', 1;
 
     IF EXISTS (
         SELECT 1
@@ -1119,26 +1101,18 @@ BEGIN
            OR (d.TrangThai = N'Đã thanh toán' AND i.TrangThai NOT IN (N'Đã thanh toán', N'Đã hoàn tiền'))
            OR (d.TrangThai IN (N'Đã hủy', N'Đã hoàn tiền') AND i.TrangThai <> d.TrangThai)
     )
-    BEGIN
-        RAISERROR (N'[HDBR] Chuyen trang thai hoa don khong hop le.', 16, 1);
-        ROLLBACK TRANSACTION;
-        RETURN;
-    END;
+        THROW 51406, N'[HDBR] Chuyển trạng thái hóa đơn không hợp lệ.', 1;
 
     IF EXISTS (
         SELECT 1
         FROM inserted i
         JOIN deleted d ON d.MaHD = i.MaHD
-        WHERE d.TrangThai IN (N'Đã thanh toán', N'Đã hoàn tiền')
+        WHERE d.TrangThai <> N'Chờ thanh toán'
           AND (i.MaHV <> d.MaHV OR i.MaNVLap <> d.MaNVLap OR i.MaCN <> d.MaCN
                OR i.MaCongTacLap <> d.MaCongTacLap OR i.NgayLap <> d.NgayLap OR i.TongTien <> d.TongTien
                OR i.GiamGia <> d.GiamGia OR i.HinhThucThanhToan <> d.HinhThucThanhToan)
     )
-    BEGIN
-        RAISERROR (N'[HDBR] Khong duoc sua thong tin hoa don da thanh toan/hoan tien.', 16, 1);
-        ROLLBACK TRANSACTION;
-        RETURN;
-    END;
+        THROW 51407, N'[HDBR] Không được sửa thông tin hóa đơn đã xử lý.', 1;
 
     IF EXISTS (
         SELECT 1
@@ -1147,19 +1121,15 @@ BEGIN
             SELECT COUNT_BIG(*) AS SoDong, SUM(ct.ThanhTien) AS TongChiTiet
             FROM dbo.CT_HOA_DON ct WHERE ct.MaHD = i.MaHD
         ) t
-        WHERE (i.TrangThai <> N'Chờ thanh toán' OR t.SoDong > 0)
-          AND (t.SoDong = 0 OR COALESCE(t.TongChiTiet, 0) <> i.TongTien)
+        WHERE i.TongTien <> COALESCE(t.TongChiTiet, 0)
+           OR (t.SoDong = 0 AND i.TrangThai <> N'Chờ thanh toán')
     )
-    BEGIN
-        RAISERROR (N'[HDBR] Hoa don thanh toan phai co chi tiet va TongTien phai khop.', 16, 1);
-        ROLLBACK TRANSACTION;
-        RETURN;
-    END;
+        THROW 51408, N'[HDBR] Thiếu chi tiết hoặc tổng tiền không khớp chi tiết.', 1;
 
     DECLARE @ChiTieuDelta TABLE (
         MaHV VARCHAR(20) NOT NULL,
         NamThang CHAR(6) NOT NULL,
-        SoTien DECIMAL(38, 2) NOT NULL,
+        SoTien DECIMAL(19, 2) NOT NULL,
         SoHoaDon INT NOT NULL,
         PRIMARY KEY (MaHV, NamThang)
     );
@@ -1179,8 +1149,8 @@ BEGIN
         Ngay DATE NOT NULL,
         MaCN VARCHAR(20) NOT NULL,
         SoHoaDon INT NOT NULL,
-        TongTienHang DECIMAL(38, 2) NOT NULL,
-        TongGiamGia DECIMAL(38, 2) NOT NULL,
+        TongTienHang DECIMAL(19, 2) NOT NULL,
+        TongGiamGia DECIMAL(19, 2) NOT NULL,
         PRIMARY KEY (Ngay, MaCN)
     );
     INSERT INTO @DoanhThuDelta (Ngay, MaCN, SoHoaDon, TongTienHang, TongGiamGia)
@@ -1203,11 +1173,7 @@ BEGIN
             WHERE s.MaHV = d.MaHV AND s.NamThang = d.NamThang
         )
     )
-    BEGIN
-        RAISERROR (N'[HDBR] Thieu dong chi tieu thang de tru giao dich cu.', 16, 1);
-        ROLLBACK TRANSACTION;
-        RETURN;
-    END;
+        THROW 51409, N'[HDBR] Thiếu dòng chi tiêu tháng để trừ giao dịch cũ.', 1;
 
     UPDATE s WITH (UPDLOCK, SERIALIZABLE)
     SET s.TongChiTieuThang = s.TongChiTieuThang + d.SoTien,
@@ -1231,11 +1197,7 @@ BEGIN
             WHERE s.Ngay = d.Ngay AND s.MaCN = d.MaCN
         )
     )
-    BEGIN
-        RAISERROR (N'[HDBR] Thieu dong doanh thu ngay de tru giao dich cu.', 16, 1);
-        ROLLBACK TRANSACTION;
-        RETURN;
-    END;
+        THROW 51410, N'[HDBR] Thiếu dòng doanh thu ngày để trừ giao dịch cũ.', 1;
 
     UPDATE s WITH (UPDLOCK, SERIALIZABLE)
     SET s.SoHoaDonThanhToan = s.SoHoaDonThanhToan + d.SoHoaDon,
@@ -1304,17 +1266,28 @@ BEGIN
             DECLARE @LucTinh DATETIME2(0) = SYSDATETIME();
             DECLARE @Moc12Thang DATETIME2(0) = DATEADD(MONTH, -12, @LucTinh);
 
+            DECLARE @ThangDau DATE = DATEADD(DAY, 1, EOMONTH(@Moc12Thang));
+            DECLARE @ThangNay DATE = DATEFROMPARTS(YEAR(@LucTinh), MONTH(@LucTinh), 1);
+
+            -- Cộng các tháng trọn vẹn từ bảng tháng và hai phần tháng ở biên từ hóa đơn.
             ;WITH HoiVienAnhHuong AS (
                 SELECT DISTINCT MaHV FROM @ChiTieuDelta
             ), ChiTieu12Thang AS (
-                SELECT a.MaHV,
-                       COALESCE(SUM(hd.SoTienThucTra), 0) AS TongChiTieu
+                SELECT a.MaHV, COALESCE(SUM(x.SoTien), 0) AS TongChiTieu
                 FROM HoiVienAnhHuong a
-                LEFT JOIN dbo.HOA_DON hd
-                  ON hd.MaHV = a.MaHV
-                 AND hd.TrangThai = N'Đã thanh toán'
-                 AND hd.NgayLap >= @Moc12Thang
-                 AND hd.NgayLap <= @LucTinh
+                OUTER APPLY (
+                    SELECT ct.TongChiTieuThang AS SoTien
+                    FROM dbo.CHI_TIEU_THANG_HOI_VIEN ct
+                    WHERE ct.MaHV = a.MaHV
+                      AND ct.NamThang >= CONVERT(CHAR(6), @ThangDau, 112)
+                      AND ct.NamThang < CONVERT(CHAR(6), @ThangNay, 112)
+                    UNION ALL
+                    SELECT hd.SoTienThucTra
+                    FROM dbo.HOA_DON hd
+                    WHERE hd.MaHV = a.MaHV AND hd.TrangThai = N'Đã thanh toán'
+                      AND ((hd.NgayLap >= @Moc12Thang AND hd.NgayLap < @ThangDau)
+                        OR (hd.NgayLap >= @ThangNay AND hd.NgayLap <= @LucTinh))
+                ) x
                 GROUP BY a.MaHV
             )
             UPDATE hv

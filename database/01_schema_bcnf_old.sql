@@ -123,7 +123,6 @@ CREATE TABLE dbo.LICH_SU_CONG_TAC (
     DenLuc    DATETIME2(0)  NULL,
     LyDo      NVARCHAR(255) NULL,
     CONSTRAINT PK_LICH_SU_CONG_TAC PRIMARY KEY CLUSTERED (MaCongTac),
-    CONSTRAINT UQ_LSCT_CongTac_NV_CN_TAI UNIQUE (MaCongTac, MaNV, MaCN),
     CONSTRAINT UQ_LSCT_NV_Tu UNIQUE (MaNV, TuLuc),
     CONSTRAINT CK_LSCT_Khoang CHECK (DenLuc IS NULL OR TuLuc < DenLuc),
     CONSTRAINT CK_LSCT_ChucVu CHECK (ChucVu IN (N'HLV', N'Lễ tân', N'Quản lý chi nhánh', N'Nhân viên bán hàng'))
@@ -191,7 +190,7 @@ CREATE TABLE dbo.CHECK_IN (
 GO
 
 -- ----------------------------------------------------------------------------
--- [SLICE 4 - TAI: HOA DON, CT_HOA_DON] (TAI-01)
+-- [SLICE 4 - HOA_DON, CT_HOA_DON]
 -- ----------------------------------------------------------------------------
 -- Hoa don luu tong tien truoc giam gia; tong chi tiet phai duoc dong bo
 -- voi TongTien trong cung giao dich nghiep vu.
@@ -369,9 +368,12 @@ BEGIN
         FOREIGN KEY (MaCN) REFERENCES dbo.CHI_NHANH (MaCN);
 END;
 
-ALTER TABLE dbo.DANG_KY_GOI
-    ADD CONSTRAINT FK_DANG_KY_GOI_CT_HOA_DON
-    FOREIGN KEY (MaHD, MaCTHD) REFERENCES dbo.CT_HOA_DON (MaHD, MaCTHD);
+IF OBJECT_ID(N'dbo.CT_HOA_DON', N'U') IS NOT NULL
+BEGIN
+    ALTER TABLE dbo.DANG_KY_GOI
+        ADD CONSTRAINT FK_DANG_KY_GOI_CT_HOA_DON
+        FOREIGN KEY (MaHD, MaCTHD) REFERENCES dbo.CT_HOA_DON (MaHD, MaCTHD);
+END;
 
 IF OBJECT_ID(N'dbo.HOI_VIEN', N'U') IS NOT NULL
 BEGIN
@@ -379,16 +381,20 @@ BEGIN
         ADD CONSTRAINT FK_CHECK_IN_HOI_VIEN
         FOREIGN KEY (MaHV) REFERENCES dbo.HOI_VIEN (MaHV);
 END;
+GO
+
+-- ----------------------------------------------------------------------------
+-- [SLICE 4 - HOA_DON: FOREIGN KEYS]
+-- ----------------------------------------------------------------------------
+-- Khóa đích của hóa đơn xác định đúng nhân viên và chi nhánh của lần công tác.
+ALTER TABLE dbo.LICH_SU_CONG_TAC
+    ADD CONSTRAINT UQ_LSCT_CongTac_NV_CN UNIQUE (MaCongTac, MaNV, MaCN);
 
 ALTER TABLE dbo.HOA_DON
     ADD CONSTRAINT FK_HOA_DON_CONG_TAC_LAP
     FOREIGN KEY (MaCongTacLap, MaNVLap, MaCN)
     REFERENCES dbo.LICH_SU_CONG_TAC (MaCongTac, MaNV, MaCN);
-GO
 
--- ----------------------------------------------------------------------------
--- [SLICE 4 - TAI: FOREIGN KEYS]
--- ----------------------------------------------------------------------------
 ALTER TABLE dbo.CT_HOA_DON
     ADD CONSTRAINT FK_CT_HOA_DON_HOA_DON
     FOREIGN KEY (MaHD) REFERENCES dbo.HOA_DON (MaHD);
