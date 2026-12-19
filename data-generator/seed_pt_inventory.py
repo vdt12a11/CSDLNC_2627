@@ -343,9 +343,12 @@ def generate_pt_bookings(rng: random.Random, h: dict, pt_regs: list[dict], targe
         ("CN02", "CT00003", dt.datetime(2026, 6, 21, 9, 0), dt.datetime(2026, 6, 21, 10, 0), 100000.0),
     ]
     used_slots = set()
+    non_cancel_per_dk: dict[str, int] = defaultdict(int)
+    MAX_NON_CANCEL_PER_DK = 8  # Goi PT nho nhat GOI021 co 8 buoi -> dam bao RB24 >= 0
     for idx, (cn, ct, st, en, rate) in enumerate(nv1_demos):
         dk = june_regs[idx % len(june_regs)]
         used_slots.add(("NV0001", st))
+        non_cancel_per_dk[dk["MaDK"]] += 1
         bookings.append((
             dk["MaHV"], "NV0001", cn, dk["MaDK"],
             st.isoformat(timespec="seconds"), en.isoformat(timespec="seconds"),
@@ -368,10 +371,12 @@ def generate_pt_bookings(rng: random.Random, h: dict, pt_regs: list[dict], targe
         last_w = w_list[-1]
         fut_cnt = 0
         attempts_f = 0
-        while fut_cnt < fut_target and attempts_f < fut_target * 20:
+        while fut_cnt < fut_target and attempts_f < fut_target * 25:
             attempts_f += 1
             dk = fut_regs[fut_idx % len(fut_regs)]
             fut_idx += 1
+            if non_cancel_per_dk[dk["MaDK"]] >= MAX_NON_CANCEL_PER_DK:
+                continue
             win_start = max(future_start, dk["NgayBatDau"])
             win_end = min(dt.date(2027, 2, 28), dk["NgayKetThuc"])
             if win_start > win_end:
@@ -384,6 +389,7 @@ def generate_pt_bookings(rng: random.Random, h: dict, pt_regs: list[dict], targe
                 continue
             if last_w["TuLuc"] <= st and (last_w["DenLuc"] is None or en <= last_w["DenLuc"]) and branch_has_pt(h["pt_services"][last_w["MaCN"]], st, en):
                 used_slots.add((hlv, st))
+                non_cancel_per_dk[dk["MaDK"]] += 1
                 bookings.append((
                     dk["MaHV"], hlv, last_w["MaCN"], dk["MaDK"],
                     st.isoformat(timespec="seconds"), en.isoformat(timespec="seconds"),
@@ -394,10 +400,13 @@ def generate_pt_bookings(rng: random.Random, h: dict, pt_regs: list[dict], targe
 
         # 95% lich qua khu ('Đã hoàn thành' ~85%, 'Hủy' ~10%)
         attempts = 0
-        while created < per_hlv and attempts < per_hlv * 15:
+        while created < per_hlv and attempts < per_hlv * 20:
             attempts += 1
             dk = past_regs[past_idx % len(past_regs)]
             past_idx += 1
+            is_cancel = (attempts % 10 == 0)
+            if not is_cancel and non_cancel_per_dk[dk["MaDK"]] >= MAX_NON_CANCEL_PER_DK:
+                continue
             win_start = dk["NgayBatDau"]
             win_end = min(ref_day, dk["NgayKetThuc"])
             if win_start > win_end:
@@ -417,7 +426,6 @@ def generate_pt_bookings(rng: random.Random, h: dict, pt_regs: list[dict], targe
                 continue
 
             used_slots.add((hlv, st))
-            is_cancel = (attempts % 10 == 0)
             if is_cancel:
                 bookings.append((
                     dk["MaHV"], hlv, matched_w["MaCN"], dk["MaDK"],
@@ -425,6 +433,7 @@ def generate_pt_bookings(rng: random.Random, h: dict, pt_regs: list[dict], targe
                     "Hủy", None, None, None, None
                 ))
             else:
+                non_cancel_per_dk[dk["MaDK"]] += 1
                 rate = find_salary(s_list, st)
                 rating = rng.choices([5, 4, 3, 2, 1, None], weights=[45, 25, 8, 2, 1, 19])[0]
                 comment = rng.choice(REVIEWS_GOOD) if rating is not None else None
@@ -572,6 +581,38 @@ END;
             lh_rows = [(r[1], r[2], r[3], r[4], r[5], r[6]) for r in bookings]
         parts.append(sql_gzip_insert("LICH_HEN_PT", lh_cols, lh_rows))
 
+        # 9. Dong bo lai DANG_KY_GOI.SoBuoiPTConLai theo RB24 tren ca Physical_New & BCNF_Old
+        if is_physical:
+            parts.append("""
+-- RB24 Backfill: SoBuoiPTConLai = GOI_DICH_VU.SoBuoiPT - COUNT(LICH_HEN_PT chua huy)
+;WITH DaDung AS (
+    SELECT MaDK, COUNT(*) AS SoBuoiDaDung
+    FROM dbo.LICH_HEN_PT
+    WHERE TrangThai IN (N'Đã đặt', N'Đã hoàn thành')
+    GROUP BY MaDK
+)
+UPDATE dk
+SET dk.SoBuoiPTConLai = CASE
+    WHEN g.SoBuoiPT - ISNULL(u.SoBuoiDaDung, 0) < 0 THEN 0
+    ELSE g.SoBuoiPT - ISNULL(u.SoBuoiDaDung, 0)
+END
+FROM dbo.DANG_KY_GOI dk
+JOIN dbo.GOI_DICH_VU g ON g.MaGoi = dk.MaGoi
+LEFT JOIN DaDung u ON u.MaDK = dk.MaDK
+WHERE g.SoBuoiPT IS NOT NULL;
+
+-- Dong bo cung gia tri SoBuoiPTConLai sang FitLifeHub_BCNF_Old (neu da ton tai)
+IF DB_ID(N'FitLifeHub_BCNF_Old') IS NOT NULL
+   AND OBJECT_ID(N'FitLifeHub_BCNF_Old.dbo.DANG_KY_GOI', N'U') IS NOT NULL
+BEGIN
+    UPDATE old_dk
+    SET old_dk.SoBuoiPTConLai = new_dk.SoBuoiPTConLai
+    FROM FitLifeHub_BCNF_Old.dbo.DANG_KY_GOI old_dk
+    JOIN dbo.DANG_KY_GOI new_dk ON new_dk.MaDK = old_dk.MaDK
+    WHERE ISNULL(old_dk.SoBuoiPTConLai, -1) <> ISNULL(new_dk.SoBuoiPTConLai, -1);
+END;
+""")
+
     if is_physical:
         parts.append("EXEC sys.sp_set_session_context @key = N'IsBulkSeeding', @value = 0;\n")
 
@@ -583,12 +624,24 @@ VALIDATION_SQL = """
 USE FitLifeHub_Physical_New;
 SET NOCOUNT ON;
 
-SELECT 'GOI_DICH_VU' AS Bang, COUNT(*) AS SoDong FROM dbo.GOI_DICH_VU
-UNION ALL SELECT 'SAN_PHAM_BAN_LE', COUNT(*) FROM dbo.SAN_PHAM_BAN_LE
-UNION ALL SELECT 'TON_KHO', COUNT(*) FROM dbo.TON_KHO
-UNION ALL SELECT 'DON_NHAP_HANG', COUNT(*) FROM dbo.DON_NHAP_HANG
-UNION ALL SELECT 'LICH_SU_TON_KHO', COUNT(*) FROM dbo.LICH_SU_TON_KHO
-UNION ALL SELECT 'LICH_HEN_PT', COUNT(*) FROM dbo.LICH_HEN_PT;
+SELECT 'GOI_DICH_VU' AS Bang,
+       (SELECT COUNT(*) FROM FitLifeHub_BCNF_Old.dbo.GOI_DICH_VU) AS BCNF_Old,
+       (SELECT COUNT(*) FROM FitLifeHub_Physical_New.dbo.GOI_DICH_VU) AS Physical_New
+UNION ALL SELECT 'SAN_PHAM_BAN_LE',
+       (SELECT COUNT(*) FROM FitLifeHub_BCNF_Old.dbo.SAN_PHAM_BAN_LE),
+       (SELECT COUNT(*) FROM FitLifeHub_Physical_New.dbo.SAN_PHAM_BAN_LE)
+UNION ALL SELECT 'TON_KHO',
+       (SELECT COUNT(*) FROM FitLifeHub_BCNF_Old.dbo.TON_KHO),
+       (SELECT COUNT(*) FROM FitLifeHub_Physical_New.dbo.TON_KHO)
+UNION ALL SELECT 'DON_NHAP_HANG',
+       (SELECT COUNT(*) FROM FitLifeHub_BCNF_Old.dbo.DON_NHAP_HANG),
+       (SELECT COUNT(*) FROM FitLifeHub_Physical_New.dbo.DON_NHAP_HANG)
+UNION ALL SELECT 'LICH_SU_TON_KHO',
+       (SELECT COUNT(*) FROM FitLifeHub_BCNF_Old.dbo.LICH_SU_TON_KHO),
+       (SELECT COUNT(*) FROM FitLifeHub_Physical_New.dbo.LICH_SU_TON_KHO)
+UNION ALL SELECT 'LICH_HEN_PT',
+       (SELECT COUNT(*) FROM FitLifeHub_BCNF_Old.dbo.LICH_HEN_PT),
+       (SELECT COUNT(*) FROM FitLifeHub_Physical_New.dbo.LICH_HEN_PT);
 
 SELECT TrangThai, COUNT(*) AS SoLich, COUNT(DiemDanhGia) AS CoDanhGia
 FROM dbo.LICH_HEN_PT
@@ -621,6 +674,22 @@ SELECT CheckName, SoLoi FROM (
     JOIN dbo.DANG_KY_GOI dk ON dk.MaDK = lh.MaDK
     WHERE lh.TrangThai <> N'Hủy'
       AND (CAST(lh.BatDau AS DATE) < dk.NgayBatDau OR CAST(lh.KetThuc AS DATE) > dk.NgayKetThuc)
+    UNION ALL
+    SELECT '7_LechSoBuoiPTConLai_RB24', COUNT(*) FROM dbo.DANG_KY_GOI dk
+    JOIN dbo.GOI_DICH_VU g ON g.MaGoi = dk.MaGoi
+    LEFT JOIN (
+        SELECT MaDK, COUNT(*) AS SoBuoiDaDung
+        FROM dbo.LICH_HEN_PT
+        WHERE TrangThai IN (N'Đã đặt', N'Đã hoàn thành')
+        GROUP BY MaDK
+    ) u ON u.MaDK = dk.MaDK
+    WHERE g.SoBuoiPT IS NOT NULL
+      AND ISNULL(dk.SoBuoiPTConLai, -1) <> (g.SoBuoiPT - ISNULL(u.SoBuoiDaDung, 0))
+    UNION ALL
+    SELECT '8_LechSoBuoiPT_BCNF_vs_Physical', COUNT(*)
+    FROM FitLifeHub_BCNF_Old.dbo.DANG_KY_GOI old_dk
+    JOIN dbo.DANG_KY_GOI new_dk ON new_dk.MaDK = old_dk.MaDK
+    WHERE ISNULL(old_dk.SoBuoiPTConLai, -1) <> ISNULL(new_dk.SoBuoiPTConLai, -1)
 ) x;
 """
 
