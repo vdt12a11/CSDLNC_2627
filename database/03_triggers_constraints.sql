@@ -749,10 +749,246 @@ GO
 
 
 -- ============================================================================
--- [SLICE 3 - HIEU: TRIGGERS LICH_SU_CONG_TAC, LICH_SU_LUONG, DICH_VU_CHI_NHANH]
--- (Placeholder cho HIEU-01)
+-- [SLICE 3 - HIEU: LỊCH SỬ NHÂN SỰ, LƯƠNG, DỊCH VỤ] (HIEU-01)
+-- NSBR02. [a,b) giao [c,d) khi a < d và c < b. NULL là vô hạn.
+-- CHECK lo khoảng rỗng/đảo, UNIQUE lo trùng thời điểm bắt đầu theo khóa.
+-- Join inserted với trạng thái sau câu lệnh để bắt cả hai dòng trong cùng một lô.
+-- UPDLOCK, HOLDLOCK giữ khóa khi dò tìm xung đột tới cuối giao dịch.
 -- ============================================================================
 
+CREATE OR ALTER TRIGGER dbo.TRG_LSCT_HieuLuc
+ON dbo.LICH_SU_CONG_TAC
+AFTER INSERT, UPDATE, DELETE
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF EXISTS (
+        SELECT 1
+        FROM inserted AS i
+        JOIN dbo.LICH_SU_CONG_TAC AS c WITH (UPDLOCK, HOLDLOCK)
+          ON c.MaNV = i.MaNV AND c.MaCongTac <> i.MaCongTac
+         AND (c.DenLuc IS NULL OR i.TuLuc < c.DenLuc)
+         AND (i.DenLuc IS NULL OR c.TuLuc < i.DenLuc)
+    )
+        THROW 51301, N'[NSBR03] Một nhân viên có hai khoảng công tác chồng lấn.', 1;
+
+    -- Khác nhân viên vẫn phải kiểm tra trên cùng chi nhánh.
+    IF EXISTS (
+        SELECT 1
+        FROM inserted AS i
+        JOIN dbo.LICH_SU_CONG_TAC AS c WITH (UPDLOCK, HOLDLOCK)
+          ON c.MaCN = i.MaCN AND c.MaCongTac <> i.MaCongTac
+         AND c.ChucVu = N'Quản lý chi nhánh'
+         AND (c.DenLuc IS NULL OR i.TuLuc < c.DenLuc)
+         AND (i.DenLuc IS NULL OR c.TuLuc < i.DenLuc)
+        WHERE i.ChucVu = N'Quản lý chi nhánh'
+    )
+        THROW 51302, N'[NSBR05] Chi nhánh đã có quản lý trong khoảng này.', 1;
+
+    -- Không được làm hở lịch sử khi sửa mốc, xóa dòng giữa hoặc đổi MaNV.
+    IF EXISTS (
+        SELECT 1 FROM (
+            SELECT c.DenLuc, LEAD(c.TuLuc) OVER (PARTITION BY c.MaNV ORDER BY c.TuLuc) AS MocKe
+            FROM dbo.LICH_SU_CONG_TAC AS c WITH (UPDLOCK, HOLDLOCK)
+            JOIN (SELECT MaNV FROM inserted UNION SELECT MaNV FROM deleted) AS k ON k.MaNV = c.MaNV
+        ) AS x
+        WHERE x.MocKe IS NOT NULL AND (x.DenLuc IS NULL OR x.DenLuc <> x.MocKe)
+    )
+        THROW 51303, N'[NSBR03/04] Hai khoảng công tác liên tiếp phải nối nhau.', 1;
+
+    -- Chỉ xét những lịch từng dùng khoảng cũ. Lịch hủy không giữ PT.
+    IF EXISTS (
+        SELECT 1
+        FROM deleted AS d
+        JOIN dbo.LICH_HEN_PT AS h WITH (UPDLOCK, HOLDLOCK)
+          ON h.MaHLV = d.MaNV AND h.MaCN = d.MaCN
+         AND d.TuLuc <= h.BatDau AND (d.DenLuc IS NULL OR h.KetThuc <= d.DenLuc)
+        WHERE d.ChucVu = N'HLV' AND h.TrangThai <> N'Hủy'
+          AND NOT EXISTS (
+              SELECT 1 FROM dbo.LICH_SU_CONG_TAC AS c WITH (HOLDLOCK)
+              WHERE c.MaNV = h.MaHLV AND c.MaCN = h.MaCN AND c.ChucVu = N'HLV'
+                AND c.TuLuc <= h.BatDau AND (c.DenLuc IS NULL OR h.KetThuc <= c.DenLuc)
+                AND (h.TrangThai <> N'Đã hoàn thành' OR c.MaCongTac = h.MaCongTacSnapshot)
+          )
+    )
+        THROW 51304, N'[NSBR04/07/12] Điều chuyển làm mất căn cứ công tác của lịch PT.', 1;
+
+    -- Đồng bộ hồ sơ khi thay đổi có hiệu lực ngay. Phân quyền luôn xét lịch sử.
+    DECLARE @Luc DATETIME2(0) = SYSDATETIME();
+    UPDATE n SET ChucVu = c.ChucVu
+    FROM dbo.NHAN_VIEN AS n
+    JOIN (SELECT MaNV FROM inserted UNION SELECT MaNV FROM deleted) AS k ON k.MaNV = n.MaNV
+    JOIN dbo.LICH_SU_CONG_TAC AS c ON c.MaNV = n.MaNV
+    WHERE c.TuLuc <= @Luc AND (c.DenLuc IS NULL OR @Luc < c.DenLuc)
+      AND c.ChucVu <> n.ChucVu;
+END;
+GO
+
+CREATE OR ALTER TRIGGER dbo.TRG_LSL_HieuLuc
+ON dbo.LICH_SU_LUONG
+AFTER INSERT, UPDATE, DELETE
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF EXISTS (
+        SELECT 1
+        FROM inserted AS i
+        JOIN dbo.LICH_SU_LUONG AS l WITH (UPDLOCK, HOLDLOCK)
+          ON l.MaNV = i.MaNV AND l.MaLuong <> i.MaLuong
+         AND (l.DenLuc IS NULL OR i.TuLuc < l.DenLuc)
+         AND (i.DenLuc IS NULL OR l.TuLuc < i.DenLuc)
+    )
+        THROW 51305, N'[NSBR06] Một nhân viên có hai khoảng lương chồng lấn.', 1;
+
+    IF EXISTS (
+        SELECT 1 FROM (
+            SELECT l.DenLuc, LEAD(l.TuLuc) OVER (PARTITION BY l.MaNV ORDER BY l.TuLuc) AS MocKe
+            FROM dbo.LICH_SU_LUONG AS l WITH (UPDLOCK, HOLDLOCK)
+            JOIN (SELECT MaNV FROM inserted UNION SELECT MaNV FROM deleted) AS k ON k.MaNV = l.MaNV
+        ) AS x
+        WHERE x.MocKe IS NOT NULL AND (x.DenLuc IS NULL OR x.DenLuc <> x.MocKe)
+    )
+        THROW 51306, N'[NSBR06] Hai mức lương liên tiếp phải nối nhau.', 1;
+
+    -- Đơn giá tính theo lúc bắt đầu tập, kể cả khi đổi lương giữa buổi.
+    IF EXISTS (
+        SELECT 1
+        FROM deleted AS d
+        JOIN dbo.LICH_HEN_PT AS h WITH (UPDLOCK, HOLDLOCK)
+          ON h.MaHLV = d.MaNV AND h.TrangThai = N'Đã hoàn thành'
+         AND d.TuLuc <= h.BatDau AND (d.DenLuc IS NULL OR h.BatDau < d.DenLuc)
+        WHERE NOT EXISTS (
+            SELECT 1 FROM dbo.LICH_SU_LUONG AS l WITH (HOLDLOCK)
+            WHERE l.MaNV = h.MaHLV AND l.DonGiaHoaHongPT = h.DonGiaHoaHongSnapshot
+              AND l.TuLuc <= h.BatDau AND (l.DenLuc IS NULL OR h.BatDau < l.DenLuc)
+        )
+    )
+        THROW 51307, N'[NSBR12] Không được thay đổi đơn giá của buổi PT đã hoàn thành.', 1;
+END;
+GO
+
+CREATE OR ALTER TRIGGER dbo.TRG_DVCN_HieuLuc
+ON dbo.DICH_VU_CHI_NHANH
+AFTER INSERT, UPDATE, DELETE
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF EXISTS (
+        SELECT 1
+        FROM inserted AS i
+        JOIN dbo.DICH_VU_CHI_NHANH AS v WITH (UPDLOCK, HOLDLOCK)
+          ON v.MaCN = i.MaCN AND v.MaLoaiDV = i.MaLoaiDV AND v.MaCungCap <> i.MaCungCap
+         AND (v.DenLuc IS NULL OR i.TuLuc < v.DenLuc)
+         AND (i.DenLuc IS NULL OR v.TuLuc < i.DenLuc)
+    )
+        THROW 51308, N'[NSBR09] Các khoảng cung cấp cùng dịch vụ tại chi nhánh bị chồng lấn.', 1;
+
+    -- Cho phép dừng rồi mở lại nếu không làm mất dịch vụ của buổi PT đã ghi nhận.
+    IF EXISTS (
+        SELECT 1
+        FROM deleted AS d
+        JOIN dbo.LOAI_DICH_VU AS t ON t.MaLoaiDV = d.MaLoaiDV
+        JOIN dbo.LICH_HEN_PT AS h WITH (UPDLOCK, HOLDLOCK)
+          ON h.MaCN = d.MaCN AND h.TrangThai <> N'Hủy'
+         AND d.TuLuc <= h.BatDau AND (d.DenLuc IS NULL OR h.KetThuc <= d.DenLuc)
+        WHERE t.TenLoaiDV LIKE N'%PT%'
+          AND NOT EXISTS (
+              SELECT 1 FROM dbo.DICH_VU_CHI_NHANH AS v WITH (HOLDLOCK)
+              WHERE v.MaCN = h.MaCN AND v.MaLoaiDV = d.MaLoaiDV
+                AND v.TuLuc <= h.BatDau AND (v.DenLuc IS NULL OR h.KetThuc <= v.DenLuc)
+          )
+    )
+        THROW 51309, N'[NSBR07/09/12] Vẫn có lịch PT cần dịch vụ trong thời gian này.', 1;
+END;
+GO
+
+-- Tuấn kiểm tra khi tạo lịch. Kiểm tra lại khi đổi lịch và đối chiếu số liệu
+-- lúc chốt hoa hồng. Sửa nhận xét/điểm đánh giá không cần kiểm tra lại.
+CREATE OR ALTER TRIGGER dbo.TRG_NS_LichPT_DoiLichVaChot
+ON dbo.LICH_HEN_PT
+AFTER UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF NOT (UPDATE(MaHLV) OR UPDATE(MaCN) OR UPDATE(BatDau) OR UPDATE(KetThuc)
+        OR UPDATE(TrangThai) OR UPDATE(MaCongTacSnapshot) OR UPDATE(DonGiaHoaHongSnapshot))
+        RETURN;
+
+    IF EXISTS (
+        SELECT 1
+        FROM inserted AS i
+        JOIN dbo.CHI_NHANH AS cn WITH (HOLDLOCK) ON cn.MaCN = i.MaCN
+        WHERE i.TrangThai <> N'Hủy' AND (
+               (i.TrangThai = N'Đã đặt' AND (cn.TrangThai <> N'Hoạt động'
+                OR CONVERT(DATE, i.BatDau) <> CONVERT(DATE, i.KetThuc)
+                OR CONVERT(TIME(0), i.BatDau) < cn.GioMoCua OR CONVERT(TIME(0), i.KetThuc) > cn.GioDongCua))
+            OR NOT EXISTS (
+                SELECT 1 FROM dbo.LICH_SU_CONG_TAC AS c WITH (HOLDLOCK)
+                WHERE c.MaNV = i.MaHLV AND c.MaCN = i.MaCN AND c.ChucVu = N'HLV'
+                  AND c.TuLuc <= i.BatDau AND (c.DenLuc IS NULL OR i.KetThuc <= c.DenLuc)
+                  AND (i.TrangThai <> N'Đã hoàn thành' OR c.MaCongTac = i.MaCongTacSnapshot)
+            )
+            OR NOT EXISTS (
+                SELECT 1 FROM dbo.DICH_VU_CHI_NHANH AS v WITH (HOLDLOCK)
+                JOIN dbo.LOAI_DICH_VU AS t ON t.MaLoaiDV = v.MaLoaiDV
+                WHERE v.MaCN = i.MaCN AND t.TenLoaiDV LIKE N'%PT%'
+                  AND v.TuLuc <= i.BatDau AND (v.DenLuc IS NULL OR i.KetThuc <= v.DenLuc)
+            )
+        )
+    )
+        THROW 51310, N'[NSBR07/08] Lịch PT không khớp công tác, dịch vụ hoặc giờ mở cửa.', 1;
+
+    IF EXISTS (
+        SELECT 1 FROM inserted AS i
+        WHERE i.TrangThai = N'Đã hoàn thành' AND NOT EXISTS (
+            SELECT 1 FROM dbo.LICH_SU_LUONG AS l WITH (HOLDLOCK)
+            WHERE l.MaNV = i.MaHLV AND l.DonGiaHoaHongPT = i.DonGiaHoaHongSnapshot
+              AND l.TuLuc <= i.BatDau AND (l.DenLuc IS NULL OR i.BatDau < l.DenLuc)
+        )
+    )
+        THROW 51311, N'[NSBR06/12] Đơn giá chốt không khớp mức có hiệu lực lúc bắt đầu tập.', 1;
+END;
+GO
+
+-- Chốt biên đầu/cuối của cả hai lịch sử sau giao dịch nhiều câu lệnh.
+-- Trong 04, gọi EXEC dbo.usp_NS_KiemTraBaoPhu @MaNV trước COMMIT khi tiếp nhận,
+-- điều chuyển, đổi lương hay nghỉ việc. Không kiểm tra biên cuối ngay sau UPDATE
+-- đóng khoảng cũ vì INSERT mở khoảng mới chưa diễn ra ở thời điểm đó.
+CREATE OR ALTER PROCEDURE dbo.usp_NS_KiemTraBaoPhu @MaNV VARCHAR(20)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+    DECLARE @Vao DATETIME2(0), @Nghi DATETIME2(0);
+    SELECT @Vao = ThoiDiemVaoLam, @Nghi = ThoiDiemNghiViec
+    FROM dbo.NHAN_VIEN WITH (UPDLOCK, HOLDLOCK) WHERE MaNV = @MaNV;
+
+    IF @Vao IS NULL
+        THROW 51312, N'[NSBR03] Không tìm thấy nhân viên cần kiểm tra.', 1;
+
+    -- Một khoảng chưa kết thúc làm biên cuối là NULL. Chỉ đưa giá trị
+    -- khác NULL vào MAX để không phát sinh cảnh báo khi kiểm tra ca đang mở.
+    IF EXISTS (
+        SELECT 1 FROM (
+            SELECT MIN(TuLuc) AS Dau,
+                   CASE WHEN MAX(CASE WHEN DenLuc IS NULL THEN 1 ELSE 0 END) = 0
+                        THEN MAX(ISNULL(DenLuc, TuLuc)) END AS Cuoi
+            FROM dbo.LICH_SU_CONG_TAC WITH (UPDLOCK, HOLDLOCK) WHERE MaNV = @MaNV
+            UNION ALL
+            SELECT MIN(TuLuc),
+                   CASE WHEN MAX(CASE WHEN DenLuc IS NULL THEN 1 ELSE 0 END) = 0
+                        THEN MAX(ISNULL(DenLuc, TuLuc)) END
+            FROM dbo.LICH_SU_LUONG WITH (UPDLOCK, HOLDLOCK) WHERE MaNV = @MaNV
+        ) AS x
+        WHERE x.Dau IS NULL OR x.Dau <> @Vao OR x.Cuoi <> @Nghi
+           OR (x.Cuoi IS NULL AND @Nghi IS NOT NULL) OR (x.Cuoi IS NOT NULL AND @Nghi IS NULL)
+    )
+        THROW 51313, N'[NSBR03/06] Lịch sử công tác và lương phải phủ đủ thời gian làm việc.', 1;
+END;
+GO
 
 -- ============================================================================
 -- [SLICE 4 - TAI: TRIGGERS HOA_DON, CT_HOA_DON, LOYALTY]
@@ -789,6 +1025,18 @@ BEGIN
         RETURN;
     END;
 
+    IF EXISTS (
+        SELECT d.MaHD
+        FROM deleted d
+        GROUP BY d.MaHD
+        HAVING NOT EXISTS (SELECT 1 FROM dbo.CT_HOA_DON ct WHERE ct.MaHD = d.MaHD)
+    )
+    BEGIN
+        RAISERROR (N'[HDBR] Khong duoc xoa dong chi tiet cuoi cung cua hoa don da tao.', 16, 1);
+        ROLLBACK TRANSACTION;
+        RETURN;
+    END;
+
     UPDATE hd
     SET hd.TongTien = COALESCE(t.TongTien, 0)
     FROM dbo.HOA_DON hd
@@ -806,8 +1054,8 @@ GO
 -- 4.2. TRG_HOA_DON_UpdateLoyaltyAndRevenue (HV04, HV05, HDBR05)
 --  - Cap nhat chi tieu thang va doanh thu ngay theo thay doi trang thai hoa don.
 --  - Hoan tien dao nguoc dung mot lan phan chi tieu/doanh thu cua hoa don.
---  - Tinh lai hang theo cua so 12 thang; thang dau cua cua so duoc doc theo
---    ngay tu HOA_DON de khong lam sai ket qua do gom theo thang.
+--  - Tinh lai hang theo cua so chinh xac [thoi diem hien tai - 12 thang,
+--    thoi diem hien tai], doc HOA_DON de khop moc voi seed va validator.
 -- ----------------------------------------------------------------------------
 CREATE OR ALTER TRIGGER dbo.TRG_HOA_DON_UpdateLoyaltyAndRevenue
 ON dbo.HOA_DON
@@ -826,7 +1074,8 @@ BEGIN
            WHERE NOT EXISTS (
                SELECT 1
                FROM dbo.LICH_SU_CONG_TAC ls
-               WHERE ls.MaNV = i.MaNVLap
+               WHERE ls.MaCongTac = i.MaCongTacLap
+                 AND ls.MaNV = i.MaNVLap
                  AND ls.MaCN = i.MaCN
                  AND ls.TuLuc <= i.NgayLap
                  AND (ls.DenLuc IS NULL OR i.NgayLap < ls.DenLuc)
@@ -834,6 +1083,30 @@ BEGIN
        )
     BEGIN
         RAISERROR (N'[HDBR01] Nhan vien khong cong tac tai chi nhanh nay vao NgayLap.', 16, 1);
+        ROLLBACK TRANSACTION;
+        RETURN;
+    END;
+
+    IF EXISTS (
+        SELECT 1
+        FROM inserted i
+        JOIN dbo.HOI_VIEN hv ON hv.MaHV = i.MaHV
+        WHERE i.NgayLap < CONVERT(DATETIME2(0), hv.NgayDangKy)
+    )
+    BEGIN
+        RAISERROR (N'[HDBR] Ngay lap hoa don khong duoc truoc ngay hoi vien dang ky.', 16, 1);
+        ROLLBACK TRANSACTION;
+        RETURN;
+    END;
+
+    IF EXISTS (
+        SELECT 1
+        FROM inserted i
+        LEFT JOIN deleted d ON d.MaHD = i.MaHD
+        WHERE d.MaHD IS NULL AND i.TrangThai <> N'Chờ thanh toán'
+    )
+    BEGIN
+        RAISERROR (N'[HDBR] Hoa don moi phai bat dau o trang thai Cho thanh toan.', 16, 1);
         ROLLBACK TRANSACTION;
         RETURN;
     END;
@@ -858,7 +1131,7 @@ BEGIN
         JOIN deleted d ON d.MaHD = i.MaHD
         WHERE d.TrangThai IN (N'Đã thanh toán', N'Đã hoàn tiền')
           AND (i.MaHV <> d.MaHV OR i.MaNVLap <> d.MaNVLap OR i.MaCN <> d.MaCN
-               OR i.NgayLap <> d.NgayLap OR i.TongTien <> d.TongTien
+               OR i.MaCongTacLap <> d.MaCongTacLap OR i.NgayLap <> d.NgayLap OR i.TongTien <> d.TongTien
                OR i.GiamGia <> d.GiamGia OR i.HinhThucThanhToan <> d.HinhThucThanhToan)
     )
     BEGIN
@@ -874,7 +1147,7 @@ BEGIN
             SELECT COUNT_BIG(*) AS SoDong, SUM(ct.ThanhTien) AS TongChiTiet
             FROM dbo.CT_HOA_DON ct WHERE ct.MaHD = i.MaHD
         ) t
-        WHERE i.TrangThai = N'Đã thanh toán'
+        WHERE (i.TrangThai <> N'Chờ thanh toán' OR t.SoDong > 0)
           AND (t.SoDong = 0 OR COALESCE(t.TongChiTiet, 0) <> i.TongTien)
     )
     BEGIN
@@ -1030,31 +1303,23 @@ BEGIN
         BEGIN
             DECLARE @LucTinh DATETIME2(0) = SYSDATETIME();
             DECLARE @Moc12Thang DATETIME2(0) = DATEADD(MONTH, -12, @LucTinh);
-            DECLARE @DauThangMoc DATE = DATEFROMPARTS(YEAR(@Moc12Thang), MONTH(@Moc12Thang), 1);
-            DECLARE @ThangTronVenDau DATE = DATEADD(MONTH, 1, @DauThangMoc);
-            DECLARE @ThangHienTai DATE = DATEFROMPARTS(YEAR(@LucTinh), MONTH(@LucTinh), 1);
 
             ;WITH HoiVienAnhHuong AS (
                 SELECT DISTINCT MaHV FROM @ChiTieuDelta
             ), ChiTieu12Thang AS (
                 SELECT a.MaHV,
-                       COALESCE(SUM(ct.TongChiTieuThang), 0) + COALESCE((
-                           SELECT SUM(hd.SoTienThucTra)
-                           FROM dbo.HOA_DON hd
-                           WHERE hd.MaHV = a.MaHV
-                             AND hd.TrangThai = N'Đã thanh toán'
-                             AND hd.NgayLap >= @Moc12Thang
-                             AND hd.NgayLap < @ThangTronVenDau
-                       ), 0) AS TongChiTieu
+                       COALESCE(SUM(hd.SoTienThucTra), 0) AS TongChiTieu
                 FROM HoiVienAnhHuong a
-                LEFT JOIN dbo.CHI_TIEU_THANG_HOI_VIEN ct
-                  ON ct.MaHV = a.MaHV
-                 AND ct.NamThang >= CONVERT(CHAR(6), @ThangTronVenDau, 112)
-                 AND ct.NamThang <= CONVERT(CHAR(6), @ThangHienTai, 112)
+                LEFT JOIN dbo.HOA_DON hd
+                  ON hd.MaHV = a.MaHV
+                 AND hd.TrangThai = N'Đã thanh toán'
+                 AND hd.NgayLap >= @Moc12Thang
+                 AND hd.NgayLap <= @LucTinh
                 GROUP BY a.MaHV
             )
             UPDATE hv
-            SET hv.MaHang = hang.MaHang
+            SET hv.ChiTieu12ThangHienTai = c.TongChiTieu,
+                hv.MaHang = hang.MaHang
             FROM dbo.HOI_VIEN hv
             JOIN ChiTieu12Thang c ON c.MaHV = hv.MaHV
             CROSS APPLY (
@@ -1063,7 +1328,8 @@ BEGIN
                 WHERE h.NguongChiTieu <= c.TongChiTieu
                 ORDER BY h.NguongChiTieu DESC
             ) hang
-            WHERE hv.MaHang <> hang.MaHang;
+            WHERE hv.ChiTieu12ThangHienTai <> c.TongChiTieu
+               OR hv.MaHang <> hang.MaHang;
         END;
     END;
 END;

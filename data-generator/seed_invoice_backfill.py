@@ -9,11 +9,14 @@ member, employee, branch, package, product, invoice, and summary tables to exist
 from __future__ import annotations
 
 import argparse
+import csv
 import os
 import random
 import sys
+from bisect import bisect_right
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal, ROUND_HALF_UP
+from pathlib import Path
 
 
 DEFAULT_INVOICES = 180_000
@@ -32,6 +35,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--batch-size", type=int, default=2_000)
     parser.add_argument("--start-date", type=date.fromisoformat, default=DEFAULT_START)
     parser.add_argument("--end-date", type=date.fromisoformat, default=DEFAULT_END)
+    parser.add_argument("--also-bcnf", action="store_true",
+                        help="Nạp cùng hóa đơn/chi tiết vào DB FitLifeHub_BCNF_Old; cần FITLIFE_ODBC_CONNECTION_BCNF.")
     return parser.parse_args()
 
 
@@ -49,11 +54,12 @@ def date_range(start: date, end: date) -> list[date]:
 
 
 def fetch_reference_data(cursor, start_date: date, end_date: date):
-    cursor.execute("SELECT MaHV FROM dbo.HOI_VIEN ORDER BY MaHV")
-    members = [row[0] for row in cursor.fetchall()]
+    cursor.execute("SELECT MaHV, NgayDangKy FROM dbo.HOI_VIEN ORDER BY NgayDangKy, MaHV")
+    members = [(row[0], row[1].date() if isinstance(row[1], datetime) else row[1]) for row in cursor.fetchall()]
+    member_dates = [row[1] for row in members]
 
-    cursor.execute("SELECT MaGoi, Gia FROM dbo.GOI_DICH_VU WHERE TrangThai = N'Đang bán'")
-    packages = [(row[0], Decimal(row[1])) for row in cursor.fetchall()]
+    cursor.execute("SELECT MaGoi, MaLoaiDV, Gia FROM dbo.GOI_DICH_VU WHERE TrangThai = N'Đang bán'")
+    packages = [(row[0], row[1], Decimal(row[2])) for row in cursor.fetchall()]
 
     cursor.execute(
         """
@@ -73,7 +79,7 @@ def fetch_reference_data(cursor, start_date: date, end_date: date):
     # Use the employee's branch assignment that was valid on the invoice date.
     cursor.execute(
         """
-        SELECT ls.MaNV, ls.MaCN, ls.TuLuc, ls.DenLuc,
+        SELECT ls.MaNV, ls.MaCN, ls.MaCongTac, ls.TuLuc, ls.DenLuc,
                nv.ThoiDiemVaoLam, nv.ThoiDiemNghiViec
         FROM dbo.LICH_SU_CONG_TAC AS ls
         JOIN dbo.NHAN_VIEN AS nv ON nv.MaNV = ls.MaNV
@@ -88,12 +94,12 @@ def fetch_reference_data(cursor, start_date: date, end_date: date):
         day_start = datetime.combine(day, time.min)
         day_end = day_start + timedelta(days=1)
         staff_by_day[day] = [
-            (row[0], row[1])
+            (row[0], row[1], row[2])
             for row in histories
-            if row[2] <= day_start
-            and (row[3] is None or row[3] >= day_end)
-            and row[4] <= day_start
-            and (row[5] is None or row[5] >= day_end)
+            if row[3] <= day_start
+            and (row[4] is None or row[4] >= day_end)
+            and row[5] <= day_start
+            and (row[6] is None or row[6] >= day_end)
         ]
 
     if not members:
@@ -102,6 +108,11 @@ def fetch_reference_data(cursor, start_date: date, end_date: date):
         raise ValueError("Cần có ít nhất một gói dịch vụ hoặc sản phẩm đang bán.")
     if not any(staff_by_day.values()):
         raise ValueError("Không tìm thấy nhân viên đang công tác tại chi nhánh hoạt động trong khoảng ngày.")
+    dates = [day for day in dates if bisect_right(member_dates, day) > 0]
+    valid_days = set(dates)
+    staff_by_day = {day: staff for day, staff in staff_by_day.items() if day in valid_days}
+    if not dates:
+        raise ValueError("Không có ngày nào trong khoảng sinh dữ liệu mà đã có hội viên đăng ký.")
     empty_days = [day.isoformat() for day, staff in staff_by_day.items() if not staff]
     if empty_days:
         raise ValueError(
@@ -109,13 +120,13 @@ def fetch_reference_data(cursor, start_date: date, end_date: date):
             + (" …" if len(empty_days) > 5 else "")
         )
 
-    branches_used = {branch_id for staff in staff_by_day.values() for _, branch_id in staff}
+    branches_used = {branch_id for staff in staff_by_day.values() for _, branch_id, _ in staff}
     if not packages:
         no_stock_branches = sorted(branch for branch in branches_used if not products_by_branch.get(branch))
         if no_stock_branches:
             raise ValueError("Các chi nhánh này không có sản phẩm còn hàng: " + ", ".join(no_stock_branches[:5]))
 
-    return members, packages, products_by_branch, stock_remaining, dates, staff_by_day
+    return members, member_dates, packages, products_by_branch, stock_remaining, dates, staff_by_day
 
 
 def money(value: Decimal) -> Decimal:
@@ -125,24 +136,19 @@ def money(value: Decimal) -> Decimal:
 def choose_line(rng: random.Random, packages, branch_products, stock_remaining,
                 branch_id: str, line_no: int, invoice_id: str, reduce_stock: bool):
     branch_stock = branch_products.get(branch_id, [])
-    stocked_products = [product for product in branch_stock
-                        if stock_remaining.get((branch_id, product[0]), 0) > 0]
-    usable_products = stocked_products if reduce_stock else branch_stock
+    usable_products = branch_stock
     use_package = bool(packages) and (not usable_products or rng.random() < 0.58)
     if use_package:
-        item_id, unit_price = rng.choice(packages)
+        item_id, _service_type, unit_price = rng.choice(packages)
         quantity = 1
         return (invoice_id, line_no, item_id, None, quantity, unit_price), money(unit_price * quantity)
     item_id, unit_price = rng.choice(usable_products)
-    available = stock_remaining[(branch_id, item_id)] if reduce_stock else 4
-    quantity = rng.randint(1, min(4, available))
-    if reduce_stock:
-        stock_remaining[(branch_id, item_id)] -= quantity
+    quantity = rng.randint(1, 4)
     return (invoice_id, line_no, None, item_id, quantity, unit_price), money(unit_price * quantity)
 
 
 def generate_batch(start_index: int, stop_index: int, two_line_count: int,
-                   rng: random.Random, members, packages, products_by_branch,
+                   rng: random.Random, members, member_dates, packages, products_by_branch,
                    stock_remaining, dates, staff_by_day):
     headers = []
     details = []
@@ -151,12 +157,15 @@ def generate_batch(start_index: int, stop_index: int, two_line_count: int,
     payments = ["Tiền mặt", "VNPay", "Thẻ"]
 
     for index in range(start_index, stop_index):
-        invoice_id = f"TAIHD{index + 1:07d}"
+        invoice_id = f"HD{index + 1:07d}"
         item_count = 2 if index < two_line_count else 1
         invoice_day = rng.choice(dates)
-        employee_id, branch_id = rng.choice(staff_by_day[invoice_day])
+        employee_id, branch_id, assignment_id = rng.choice(staff_by_day[invoice_day])
         invoice_status = rng.choices(statuses, weights=status_weights, k=1)[0]
-        member_id = rng.choice(members)
+        eligible_members = bisect_right(member_dates, invoice_day)
+        if eligible_members == 0:
+            raise ValueError(f"Không có hội viên đăng ký trước hoặc trong ngày {invoice_day}.")
+        member_id = members[rng.randrange(eligible_members)][0]
         gross = Decimal("0.00")
 
         for line_no in range(1, item_count + 1):
@@ -177,6 +186,7 @@ def generate_batch(start_index: int, stop_index: int, two_line_count: int,
             member_id,
             employee_id,
             branch_id,
+            assignment_id,
             invoice_datetime,
             gross,
             discount,
@@ -187,8 +197,21 @@ def generate_batch(start_index: int, stop_index: int, two_line_count: int,
     return headers, details
 
 
-def seed(connection, args: argparse.Namespace) -> tuple[int, int]:
+def seed(connection, args: argparse.Namespace, bcnf_connection=None) -> tuple[int, int]:
     cursor = connection.cursor()
+    if bcnf_connection is not None:
+        bcnf_cursor_check = bcnf_connection.cursor()
+        bcnf_cursor_check.execute(
+            "SELECT OBJECT_ID(N'dbo.HOA_DON', N'U'), OBJECT_ID(N'dbo.CT_HOA_DON', N'U')"
+        )
+        bcnf_state = bcnf_cursor_check.fetchone()
+        if any(value is None for value in bcnf_state):
+            raise ValueError("DB BCNF thiếu dbo.HOA_DON hoặc dbo.CT_HOA_DON.")
+        bcnf_cursor_check.execute(
+            "SELECT (SELECT COUNT_BIG(*) FROM dbo.HOA_DON), (SELECT COUNT_BIG(*) FROM dbo.CT_HOA_DON)"
+        )
+        if any(bcnf_cursor_check.fetchone()):
+            raise ValueError("Bảng hóa đơn/chi tiết ở DB BCNF phải đang rỗng để nạp cặp dữ liệu đối chiếu.")
     cursor.execute(
         """
         SELECT
@@ -198,9 +221,7 @@ def seed(connection, args: argparse.Namespace) -> tuple[int, int]:
             OBJECT_ID(N'dbo.LICH_SU_CONG_TAC', N'U'),
             OBJECT_ID(N'dbo.HOA_DON', N'U'),
             OBJECT_ID(N'dbo.CT_HOA_DON', N'U'),
-            OBJECT_ID(N'dbo.DANG_KY_GOI', N'U'),
             OBJECT_ID(N'dbo.TON_KHO', N'U'),
-            OBJECT_ID(N'dbo.LICH_SU_TON_KHO', N'U'),
             OBJECT_ID(N'dbo.CHI_TIEU_THANG_HOI_VIEN', N'U'),
             OBJECT_ID(N'dbo.THONG_KE_DOANH_THU_NGAY', N'U'),
             OBJECT_ID(N'dbo.LICH_SU_DIEM_HANG', N'U'),
@@ -230,20 +251,24 @@ def seed(connection, args: argparse.Namespace) -> tuple[int, int]:
             "hãy dùng một database thử nghiệm mới."
         )
 
-    members, packages, products_by_branch, stock_remaining, dates, staff_by_day = fetch_reference_data(
+    members, member_dates, packages, products_by_branch, stock_remaining, dates, staff_by_day = fetch_reference_data(
         cursor, args.start_date, args.end_date
     )
     rng = random.Random(args.seed)
     two_line_count = args.details - args.invoices
     cursor.fast_executemany = True
+    bcnf_cursor = bcnf_connection.cursor() if bcnf_connection is not None else None
+    package_types = {package_id: service_type for package_id, service_type, _price in packages}
+    handoff_rows = []
+    retail_handoff_rows = []
 
     # The invoice triggers explicitly skip work during bulk seeding. Rebuild the
     # summary tables set-wise after loading, then clear the session flag.
     cursor.execute("EXEC sys.sp_set_session_context @key=N'IsBulkSeeding', @value=1")
     invoice_insert = """
         INSERT dbo.HOA_DON
-            (MaHD, MaHV, MaNVLap, MaCN, NgayLap, TongTien, GiamGia, HinhThucThanhToan, TrangThai)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (MaHD, MaHV, MaNVLap, MaCN, MaCongTacLap, NgayLap, TongTien, GiamGia, HinhThucThanhToan, TrangThai)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """
     detail_insert = """
         INSERT dbo.CT_HOA_DON (MaHD, MaCTHD, MaGoi, MaSP, SoLuong, DonGiaBan)
@@ -254,86 +279,30 @@ def seed(connection, args: argparse.Namespace) -> tuple[int, int]:
         batch_stop = min(batch_start + args.batch_size, args.invoices)
         headers, details = generate_batch(
             batch_start, batch_stop, two_line_count, rng,
-            members, packages, products_by_branch, stock_remaining, dates, staff_by_day
+            members, member_dates, packages, products_by_branch, stock_remaining, dates, staff_by_day
         )
         cursor.executemany(invoice_insert, headers)
         cursor.executemany(detail_insert, details)
-        # Tao dang ky goi co FK ve dung dong chi tiet vua duoc seed.
-        cursor.execute(
-            """
-            INSERT dbo.DANG_KY_GOI
-                (MaDK, MaHV, MaGoi, MaLoaiDV, MaHD, MaCTHD,
-                 NgayBatDau, NgayKetThuc, TrangThai, SoBuoiPTConLai)
-            SELECT CONCAT('TAIDK', RIGHT(hd.MaHD, 7), RIGHT('00' + CONVERT(VARCHAR(2), ct.MaCTHD), 2)),
-                   hd.MaHV, ct.MaGoi, g.MaLoaiDV, ct.MaHD, ct.MaCTHD,
-                   CONVERT(date, hd.NgayLap),
-                   DATEADD(day, COALESCE(g.ThoiHan, 365), CONVERT(date, hd.NgayLap)),
-                   CASE WHEN hd.TrangThai = N'Đã thanh toán' THEN N'Hoạt động' ELSE N'Đã hủy' END,
-                   g.SoBuoiPT
-            FROM dbo.CT_HOA_DON ct
-            JOIN dbo.HOA_DON hd ON hd.MaHD = ct.MaHD
-            JOIN dbo.GOI_DICH_VU g ON g.MaGoi = ct.MaGoi
-            WHERE ct.MaHD BETWEEN ? AND ? AND ct.MaGoi IS NOT NULL;
-            """,
-            (headers[0][0], headers[-1][0]),
-        )
+        if bcnf_cursor is not None:
+            bcnf_cursor.fast_executemany = True
+            bcnf_cursor.executemany(invoice_insert, headers)
+            bcnf_cursor.executemany(detail_insert, details)
+        headers_by_id = {row[0]: row for row in headers}
+        for detail in details:
+            header = headers_by_id[detail[0]]
+            if detail[2] is not None:
+                handoff_rows.append((detail[0], detail[1], header[1], detail[2],
+                                     package_types[detail[2]], header[5], detail[4], header[9]))
+            else:
+                retail_handoff_rows.append((detail[0], detail[1], header[3], detail[3],
+                                            detail[4], header[5], header[2], header[9]))
         print(f"Đã nạp {batch_stop:,}/{args.invoices:,} hóa đơn", flush=True)
 
     cursor.execute("EXEC sys.sp_set_session_context @key=N'IsBulkSeeding', @value=NULL")
 
     cursor.execute(
         """
-        -- Tru ton va tao the kho cho cac dong ban le cua hoa don da thanh toan.
-        IF EXISTS (
-            SELECT 1
-            FROM (
-                SELECT hd.MaCN, ct.MaSP, SUM(ct.SoLuong) AS SoLuongBan
-                FROM dbo.HOA_DON hd JOIN dbo.CT_HOA_DON ct ON ct.MaHD = hd.MaHD
-                WHERE hd.TrangThai = N'Đã thanh toán' AND ct.MaSP IS NOT NULL
-                GROUP BY hd.MaCN, ct.MaSP
-            ) sold
-            LEFT JOIN dbo.TON_KHO tk WITH (UPDLOCK, HOLDLOCK)
-              ON tk.MaCN = sold.MaCN AND tk.MaSP = sold.MaSP
-            WHERE tk.MaSP IS NULL OR tk.SoLuong < sold.SoLuongBan
-        ) THROW 51001, N'Ton kho khong du de ghi nhan cac dong ban le; chua thay doi ton kho.', 1;
-
-        SELECT tk.MaCN, tk.MaSP, tk.SoLuong AS TonDau
-        INTO #TonKhoDau
-        FROM dbo.TON_KHO tk WITH (UPDLOCK, HOLDLOCK)
-        WHERE EXISTS (
-            SELECT 1 FROM dbo.HOA_DON hd JOIN dbo.CT_HOA_DON ct ON ct.MaHD = hd.MaHD
-            WHERE hd.TrangThai = N'Đã thanh toán' AND ct.MaSP = tk.MaSP AND hd.MaCN = tk.MaCN
-        );
-
-        ;WITH Ban AS (
-            SELECT hd.MaHD, hd.MaNVLap, hd.MaCN, ct.MaSP, ct.SoLuong, hd.NgayLap, ct.MaCTHD,
-                   tk.TonDau,
-                   SUM(ct.SoLuong) OVER (PARTITION BY hd.MaCN, ct.MaSP
-                       ORDER BY hd.NgayLap, hd.MaHD, ct.MaCTHD ROWS UNBOUNDED PRECEDING) AS DaBan
-            FROM dbo.HOA_DON hd
-            JOIN dbo.CT_HOA_DON ct ON ct.MaHD = hd.MaHD
-            JOIN #TonKhoDau tk ON tk.MaCN = hd.MaCN AND tk.MaSP = ct.MaSP
-            WHERE hd.TrangThai = N'Đã thanh toán' AND ct.MaSP IS NOT NULL
-        )
-        INSERT dbo.LICH_SU_TON_KHO
-            (MaCN, MaSP, ThoiDiem, LoaiBienDong, SoLuongThayDoi,
-             SoLuongSauBienDong, MaChungTu, MaNVThucHien, LyDo)
-        SELECT MaCN, MaSP, NgayLap, N'Xuất bán', -SoLuong,
-               TonDau - DaBan, MaHD, MaNVLap, N'Bán sản phẩm theo hóa đơn'
-        FROM Ban;
-
-        UPDATE tk
-        SET tk.SoLuong = tk.SoLuong - sold.SoLuongBan,
-            tk.TrangThai = CASE WHEN tk.SoLuong = sold.SoLuongBan THEN N'Hết hàng' ELSE tk.TrangThai END,
-            tk.NgayCapNhat = SYSDATETIME()
-        FROM dbo.TON_KHO tk
-        JOIN (
-            SELECT hd.MaCN, ct.MaSP, SUM(ct.SoLuong) AS SoLuongBan
-            FROM dbo.HOA_DON hd JOIN dbo.CT_HOA_DON ct ON ct.MaHD = hd.MaHD
-            WHERE hd.TrangThai = N'Đã thanh toán' AND ct.MaSP IS NOT NULL
-            GROUP BY hd.MaCN, ct.MaSP
-        ) sold ON sold.MaCN = tk.MaCN AND sold.MaSP = tk.MaSP;
-
+        DECLARE @AsOf DATETIME2(0) = SYSDATETIME();
         INSERT dbo.CHI_TIEU_THANG_HOI_VIEN
             (MaHV, NamThang, TongChiTieuThang, SoHoaDonHopLe)
         SELECT MaHV,
@@ -366,7 +335,8 @@ def seed(connection, args: argparse.Namespace) -> tuple[int, int]:
         ;WITH ChiTieu AS (
             SELECT hv.MaHV,
                    COALESCE(SUM(CASE WHEN hd.TrangThai = N'Đã thanh toán'
-                                          AND hd.NgayLap >= DATEADD(MONTH, -12, CONVERT(date, SYSDATETIME()))
+                                          AND hd.NgayLap >= DATEADD(MONTH, -12, @AsOf)
+                                          AND hd.NgayLap <= @AsOf
                                      THEN hd.SoTienThucTra ELSE 0 END), 0) AS Tong12Thang,
                    COALESCE(SUM(CASE WHEN hd.TrangThai = N'Đã thanh toán'
                                      THEN FLOOR(hd.SoTienThucTra / 100000.0) ELSE 0 END), 0) AS Diem
@@ -394,6 +364,19 @@ def seed(connection, args: argparse.Namespace) -> tuple[int, int]:
     cursor.execute("SELECT COUNT_BIG(*) FROM dbo.CT_HOA_DON")
     details_written = int(cursor.fetchone()[0])
     connection.commit()
+    if bcnf_connection is not None:
+        bcnf_connection.commit()
+    output_path = Path(__file__).resolve().parent / "handoff" / "package_sales.csv"
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with output_path.open("w", newline="", encoding="utf-8-sig") as csv_file:
+        writer = csv.writer(csv_file)
+        writer.writerow(("MaHD", "MaCTHD", "MaHV", "MaGoi", "MaLoaiDV", "NgayLap", "SoLuong", "TrangThaiHD"))
+        writer.writerows(handoff_rows)
+    retail_output = output_path.with_name("retail_sales.csv")
+    with retail_output.open("w", newline="", encoding="utf-8-sig") as csv_file:
+        writer = csv.writer(csv_file)
+        writer.writerow(("MaHD", "MaCTHD", "MaCN", "MaSP", "SoLuong", "NgayLap", "MaNVLap", "TrangThaiHD"))
+        writer.writerows(retail_handoff_rows)
     return invoices_written, details_written
 
 
@@ -410,13 +393,23 @@ def main() -> int:
             raise RuntimeError("Thiếu pyodbc; cài bằng: python -m pip install pyodbc") from exc
 
         connection = pyodbc.connect(connection_string, autocommit=False)
+        bcnf_connection = None
+        if args.also_bcnf:
+            bcnf_string = os.environ.get("FITLIFE_ODBC_CONNECTION_BCNF")
+            if not bcnf_string:
+                raise ValueError("Hãy đặt FITLIFE_ODBC_CONNECTION_BCNF để nạp DB FitLifeHub_BCNF_Old.")
+            bcnf_connection = pyodbc.connect(bcnf_string, autocommit=False)
         try:
-            invoice_count, detail_count = seed(connection, args)
+            invoice_count, detail_count = seed(connection, args, bcnf_connection)
         except Exception:
             connection.rollback()
+            if bcnf_connection is not None:
+                bcnf_connection.rollback()
             raise
         finally:
             connection.close()
+            if bcnf_connection is not None:
+                bcnf_connection.close()
 
         print(f"Hoàn tất: {invoice_count:,} hóa đơn, {detail_count:,} chi tiết.")
         print("Đã backfill điểm, hạng, chi tiêu tháng và doanh thu ngày.")

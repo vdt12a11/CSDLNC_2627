@@ -10,49 +10,20 @@ Thư mục chứa script Python sinh dữ liệu giả xác định (đảm bả
 * `HOA_DON`: `>= 180.000 dòng` trải đều nhiều quý & `CT_HOA_DON`: `>= 300.000 dòng` (Tài)
 * `validate_integrity.sql`: Kiểm chứng toàn bộ RBTV trả về `0` lỗi sau khi nạp dữ liệu.
 
-## Sinh và nạp dữ liệu hóa đơn (Tài)
+### Seed hóa đơn và bàn giao gói dịch vụ
 
-`seed_invoice_backfill.py` mặc định tạo đúng **180.000 hóa đơn** và **300.000 chi tiết**;
-phần lớn hóa đơn có trạng thái đã thanh toán để có dữ liệu doanh thu, phần còn lại
-được chia cho chờ thanh toán, hủy và hoàn tiền. Ngày hóa đơn trải từ 2025-01-01
-đến 2026-12-18. Dữ liệu được tạo xác định theo seed, có phân bố chi nhánh theo
-lịch sử công tác hiệu lực tại ngày lập hóa đơn.
+`seed_invoice_backfill.py` chỉ tạo `HOA_DON` và `CT_HOA_DON`, sau đó backfill các bảng tổng hợp thuộc phần hóa đơn. Script không tạo đăng ký gói hay thay đổi tồn kho/sổ kho. Các dòng bán gói được xuất để Tùng nạp ở `handoff/package_sales.csv` với đúng thứ tự cột `MaHD, MaCTHD, MaHV, MaGoi, MaLoaiDV, NgayLap, SoLuong, TrangThaiHD`; các dòng sản phẩm được xuất ở `handoff/retail_sales.csv` để Tuấn ghi nhận hàng bán vào thẻ kho sau khi đã nạp tồn kho.
 
-Script nạp theo lô trong một transaction, tạm bỏ qua xử lý trigger trong lúc bơm,
-tạo `DANG_KY_GOI` trỏ về đúng dòng chi tiết bán gói, ghi thẻ kho và trừ tồn cho
-các sản phẩm trong hóa đơn đã thanh toán. Sau đó script backfill
-`CHI_TIEU_THANG_HOI_VIEN`, `THONG_KE_DOANH_THU_NGAY`, `LICH_SU_DIEM_HANG`, điểm
-Loyalty và hạng hội viên. Script **không xóa dữ liệu** và dừng
-nếu các bảng hóa đơn hoặc bảng tổng hợp đã có dữ liệu; hãy dùng database thử nghiệm
-mới hoặc database đã được làm sạch.
-
-Điều kiện trước khi chạy:
-
-1. Đã chạy `database/01_schema_bcnf_old.sql`, `database/02_schema_physical_new.sql`
-   và `database/03_triggers_constraints.sql` trên SQL Server.
-2. Database `FitLifeHub_Physical_New` đã có hội viên, nhân viên cùng lịch sử công tác,
-   chi nhánh, gói dịch vụ và sản phẩm. Tải dữ liệu nền của các phần khác trước.
-3. Máy có Python, Microsoft ODBC Driver for SQL Server và gói `pyodbc`.
-
-Đặt biến môi trường `FITLIFE_ODBC_CONNECTION` thành connection string ODBC trỏ tới
-`FitLifeHub_Physical_New`, rồi chạy:
+Để seed đồng thời DB vật lý và DB BCNF đối chiếu, đặt `FITLIFE_ODBC_CONNECTION` trỏ đến `FitLifeHub_Physical_New`, đặt `FITLIFE_ODBC_CONNECTION_BCNF` trỏ đến `FitLifeHub_BCNF_Old`, rồi chạy:
 
 ```bash
-python -m pip install pyodbc
-python data-generator/seed_invoice_backfill.py
+python3 data-generator/seed_invoice_backfill.py --also-bcnf
 ```
 
-Có thể truyền tham số để đổi số dòng, seed, khoảng ngày hoặc kích thước lô:
+Không dùng `--also-bcnf` nếu chỉ muốn nạp DB vật lý. Cả hai database cần có sẵn schema, dữ liệu hội viên/nhân sự/chi nhánh và bảng hóa đơn đang rỗng.
 
-```bash
-python data-generator/seed_invoice_backfill.py \
-  --invoices 180000 --details 300000 --seed 20261218 \
-  --start-date 2025-01-01 --end-date 2026-12-18 --batch-size 2000
-```
+`test_invoice_lifecycle.sql` kiểm tra thanh toán, hoàn tiền và thao tác lặp trong transaction rồi rollback dữ liệu thử.
 
-Sau khi nạp, chạy `data-generator/validate_integrity.sql` trên SSMS. Kết quả cuối
-cùng phải là `Errors = 0`; bảng `TableCounts` liệt kê số dòng từng bảng để chụp
-ảnh nghiệm thu. Các bảng hội viên, hạng hội viên, nhân sự, lịch sử công tác,
-chi nhánh, gói/sản phẩm và tồn kho phải được nạp trước. Có thể chạy
-`data-generator/test_invoice_constraints.sql` để xác nhận dòng có cả `MaGoi` và
-`MaSP` bị constraint từ chối; script tự rollback dữ liệu test.
+## HIEU-02 · Hội viên và nhân sự
+
+Chạy `python seed_member_hr.py` trong thư mục này để sinh dữ liệu cho hai CSDL thử. Xem [hướng dẫn nạp, kiểm tra và quy ước mã](HIEU_02.md) và [bộ ID bàn giao](handoff/README.md) trước khi nạp dữ liệu cho các phân hệ khác.

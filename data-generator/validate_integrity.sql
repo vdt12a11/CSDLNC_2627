@@ -5,6 +5,7 @@ SET NOCOUNT ON;
 
 IF OBJECT_ID('tempdb..#IntegrityErrors') IS NOT NULL DROP TABLE #IntegrityErrors;
 CREATE TABLE #IntegrityErrors (KiemTra NVARCHAR(120) NOT NULL, SoLoi BIGINT NOT NULL);
+DECLARE @AsOf DATETIME2(0) = SYSDATETIME();
 
 INSERT #IntegrityErrors
 SELECT N'Hoa don va tong cac dong chi tiet khong khop', COUNT_BIG(*)
@@ -15,8 +16,14 @@ WHERE COALESCE(ct.Tong, 0) <> hd.TongTien;
 INSERT #IntegrityErrors
 SELECT N'Hoa don da thanh toan khong co chi tiet', COUNT_BIG(*)
 FROM dbo.HOA_DON hd
-WHERE hd.TrangThai = N'Đã thanh toán'
+WHERE hd.TrangThai IN (N'Đã thanh toán', N'Đã hoàn tiền')
   AND NOT EXISTS (SELECT 1 FROM dbo.CT_HOA_DON ct WHERE ct.MaHD = hd.MaHD);
+
+INSERT #IntegrityErrors
+SELECT N'Hoa don lap truoc ngay dang ky hoi vien', COUNT_BIG(*)
+FROM dbo.HOA_DON hd
+JOIN dbo.HOI_VIEN hv ON hv.MaHV = hd.MaHV
+WHERE hd.NgayLap < CONVERT(DATETIME2(0), hv.NgayDangKy);
 
 INSERT #IntegrityErrors
 SELECT N'Dong chi tiet khong chon dung mot MaGoi/MaSP', COUNT_BIG(*)
@@ -88,7 +95,8 @@ OUTER APPLY (
     SELECT COALESCE(SUM(hd.SoTienThucTra), 0) AS Tien12Thang
     FROM dbo.HOA_DON hd
     WHERE hd.MaHV = hv.MaHV AND hd.TrangThai = N'Đã thanh toán'
-      AND hd.NgayLap >= DATEADD(MONTH, -12, CONVERT(date, SYSDATETIME()))
+      AND hd.NgayLap >= DATEADD(MONTH, -12, @AsOf)
+      AND hd.NgayLap <= @AsOf
 ) spend
 OUTER APPLY (
     SELECT TOP (1) h.MaHang FROM dbo.HANG_HOI_VIEN h
@@ -113,6 +121,7 @@ BEGIN
       WHERE NOT EXISTS (
         SELECT 1 FROM dbo.LICH_SU_CONG_TAC ls
         WHERE ls.MaNV = hd.MaNVLap AND ls.MaCN = hd.MaCN
+          AND ls.MaCongTac = hd.MaCongTacLap
           AND ls.TuLuc <= hd.NgayLap AND (ls.DenLuc IS NULL OR hd.NgayLap < ls.DenLuc)
       );';
 END;
@@ -127,7 +136,8 @@ IF OBJECT_ID(N'dbo.LICH_HEN_PT', N'U') IS NOT NULL
       FROM dbo.LICH_HEN_PT a JOIN dbo.LICH_HEN_PT b
         ON a.MaHLV = b.MaHLV AND a.MaLich < b.MaLich
        AND a.BatDau < b.KetThuc AND b.BatDau < a.KetThuc
-       AND a.TrangThai = N''Đã đặt'' AND b.TrangThai = N''Đã đặt'';';
+       AND a.TrangThai IN (N''Đã đặt'', N''Đã hoàn thành'')
+       AND b.TrangThai IN (N''Đã đặt'', N''Đã hoàn thành'');';
 
 SELECT KiemTra, SoLoi FROM #IntegrityErrors WHERE SoLoi > 0 ORDER BY KiemTra;
 SELECT COALESCE(SUM(SoLoi), 0) AS Errors FROM #IntegrityErrors;

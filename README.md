@@ -18,6 +18,8 @@ Repository lưu trữ mã nguồn **CSDL Mức Vật lý (MS SQL Server)**, **B�
 
 ---
 
+[Bước 1 · Lược đồ và phân quyền](benchmarks/HIEU_01.md) · [Bước 2 · Nạp dữ liệu v4](data-generator/HIEU_02.md) · [Bàn giao mã và lịch sử HLV](data-generator/handoff/README.md) · [Kết quả SSMS · 30/30 ca đạt và 52/52 kiểm tra không có lỗi](benchmarks/screenshots/README.md)
+
 ## Cấu trúc Thư mục
 
 ```text
