@@ -60,6 +60,27 @@ def parse_dt(val: str) -> dt.datetime | None:
     return dt.datetime.fromisoformat(val)
 
 
+def load_pt_registrations(handoff: Path) -> list[dict]:
+    path = handoff / "pt_registrations.csv"
+    if not path.exists():
+        raise FileNotFoundError(
+            f"Thiếu tệp {path} từ [P1 - TUNG-02]. Hãy kéo nhánh/PR của Tùng có handoff/pt_registrations.csv trước khi sinh LICH_HEN_PT."
+        )
+    regs = []
+    with path.open("r", encoding="utf-8-sig", newline="") as f:
+        for r in csv.DictReader(f):
+            regs.append({
+                "MaDK": r["MaDK"].strip(),
+                "MaHV": r["MaHV"].strip(),
+                "NgayBatDau": dt.date.fromisoformat(r["NgayBatDau"].strip()),
+                "NgayKetThuc": dt.date.fromisoformat(r["NgayKetThuc"].strip()),
+                "SoBuoiPTConLai": int(r["SoBuoiPTConLai"]) if r.get("SoBuoiPTConLai", "").strip() else 0,
+            })
+    if not regs:
+        raise ValueError("handoff/pt_registrations.csv không có dòng dữ liệu nào.")
+    return regs
+
+
 def load_handoff(handoff: Path) -> dict:
     def read_csv(name: str) -> list[dict[str, str]]:
         with (handoff / name).open("r", encoding="utf-8-sig", newline="") as f:
@@ -302,27 +323,20 @@ def branch_has_pt(pt_srv_list: list[tuple], start: dt.datetime, end: dt.datetime
     return False
 
 
-def generate_pt_bookings(rng: random.Random, h: dict, packages: list[tuple], target_count: int = 102000):
-    pt_pkgs = [p for p in packages if p[2] == "DV04"]  # 10 goi PT 1-1
+def generate_pt_bookings(rng: random.Random, h: dict, pt_regs: list[dict], target_count: int = 102000):
     hlvs = sorted(h["pt_work"].keys())  # 220 HLV
+    ref_day = dt.date(2026, 12, 16)
+    future_start = dt.date(2026, 12, 17)
 
-    # Tao 10.000 DANG_KY_GOI PT mau (du phong khi TUNG-02 chua chay) de luon khop FK (MaDK, MaHV)
-    members = h["members"]
-    dk_pt = []
-    for i in range(1, 10001):
-        ma_hv, reg_d = members[(i - 1) % len(members)]
-        pkg = pt_pkgs[(i - 1) % len(pt_pkgs)]
-        bd = max(reg_d, dt.date(2025, 1, 1))
-        kt = bd + dt.timedelta(days=730)  # han rong de bao phu lich tap
-        dk_pt.append((
-            f"DKPT{i:06d}", ma_hv, pkg[0], "DV04",
-            f"HDPT{i:06d}", 1, bd.isoformat(), kt.isoformat(),
-            "Hoạt động", pkg[4]
-        ))
+    # Loc danh sach goi PT hop le cho qua khu, tuong lai va 3 buoi mau VD5 (thang 06/2026)
+    june_regs = [r for r in pt_regs if r["NgayBatDau"] <= dt.date(2026, 6, 14) and r["NgayKetThuc"] >= dt.date(2026, 6, 21)]
+    past_regs = [r for r in pt_regs if r["NgayBatDau"] <= ref_day]
+    fut_regs = [r for r in pt_regs if r["NgayKetThuc"] >= future_start]
+    if not june_regs or not past_regs or not fut_regs:
+        raise ValueError("handoff/pt_registrations.csv không đủ gói PT bao phủ mốc quá khứ/tương lai/06-2026.")
 
-    # Sinh >= 102.000 lich hen PT theo tung HLV, tung ngay, khung gio 06:00..21:00 khong bao gio trung
     bookings = []
-    # 1. Chen truoc 3 buoi test VD5 chuan cho NV0001 (khop README handoff)
+    # 1. Chen truoc 3 buoi test VD5 chuan cho NV0001 (khop README handoff + RB23)
     nv1_demos = [
         ("CN01", "CT00002", dt.datetime(2026, 6, 14, 9, 0), dt.datetime(2026, 6, 14, 10, 0), 90000.0),
         ("CN02", "CT00003", dt.datetime(2026, 6, 16, 9, 0), dt.datetime(2026, 6, 16, 10, 0), 90000.0),
@@ -330,60 +344,65 @@ def generate_pt_bookings(rng: random.Random, h: dict, packages: list[tuple], tar
     ]
     used_slots = set()
     for idx, (cn, ct, st, en, rate) in enumerate(nv1_demos):
-        dk = dk_pt[idx]
+        dk = june_regs[idx % len(june_regs)]
         used_slots.add(("NV0001", st))
         bookings.append((
-            dk[1], "NV0001", cn, dk[0],
+            dk["MaHV"], "NV0001", cn, dk["MaDK"],
             st.isoformat(timespec="seconds"), en.isoformat(timespec="seconds"),
             "Đã hoàn thành", 5, "Buổi tập chuẩn VĐ5", ct, rate
         ))
 
-    # 2. Phan bo deu tren 220 HLV tu 01/03/2025 -> 16/12/2026 (va 5% tuong lai 17/12/2026 -> 31/01/2027)
-    base_past_start = dt.date(2025, 3, 1)
-    past_days = (dt.date(2026, 12, 16) - base_past_start).days  # ~655 ngay
-    future_start = dt.date(2026, 12, 17)
-
+    # 2. Phan bo deu tren 220 HLV, moi lich nam gon trong [NgayBatDau, NgayKetThuc] cua goi PT (RB23)
     slot_hours = [6, 7, 8, 9, 10, 14, 15, 16, 17, 18, 19, 20]
-    dk_idx = 10
+    fut_idx = 0
+    past_idx = 0
 
-    # Vong lap qua tung HLV -> chon cac ngay trong khoang cong tac -> khong bao gio trung gio
     per_hlv = (target_count - len(bookings)) // len(hlvs) + 2
     for hlv in hlvs:
         w_list = h["pt_work"][hlv]
         s_list = h["pt_salary"][hlv]
         created = 0
+
         # 5% lich tuong lai ('Đã đặt')
         fut_target = max(1, int(per_hlv * 0.05))
         last_w = w_list[-1]
         fut_cnt = 0
-        day_cursor = 0
-        while fut_cnt < fut_target and day_cursor < 45:
-            d = future_start + dt.timedelta(days=day_cursor)
-            for hr in (8, 17, 19):
-                if fut_cnt >= fut_target:
-                    break
-                st = dt.datetime.combine(d, dt.time(hr, 0))
-                en = st + dt.timedelta(hours=1)
-                if (hlv, st) in used_slots:
-                    continue
-                if last_w["TuLuc"] <= st and (last_w["DenLuc"] is None or en <= last_w["DenLuc"]) and branch_has_pt(h["pt_services"][last_w["MaCN"]], st, en):
-                    dk = dk_pt[dk_idx % len(dk_pt)]
-                    dk_idx += 1
-                    used_slots.add((hlv, st))
-                    bookings.append((
-                        dk[1], hlv, last_w["MaCN"], dk[0],
-                        st.isoformat(timespec="seconds"), en.isoformat(timespec="seconds"),
-                        "Đã đặt", None, None, None, None
-                    ))
-                    fut_cnt += 1
-                    created += 1
-            day_cursor += 1
+        attempts_f = 0
+        while fut_cnt < fut_target and attempts_f < fut_target * 20:
+            attempts_f += 1
+            dk = fut_regs[fut_idx % len(fut_regs)]
+            fut_idx += 1
+            win_start = max(future_start, dk["NgayBatDau"])
+            win_end = min(dt.date(2027, 2, 28), dk["NgayKetThuc"])
+            if win_start > win_end:
+                continue
+            d = win_start + dt.timedelta(days=rng.randint(0, (win_end - win_start).days))
+            hr = slot_hours[attempts_f % len(slot_hours)]
+            st = dt.datetime.combine(d, dt.time(hr, 0))
+            en = st + dt.timedelta(hours=1)
+            if (hlv, st) in used_slots:
+                continue
+            if last_w["TuLuc"] <= st and (last_w["DenLuc"] is None or en <= last_w["DenLuc"]) and branch_has_pt(h["pt_services"][last_w["MaCN"]], st, en):
+                used_slots.add((hlv, st))
+                bookings.append((
+                    dk["MaHV"], hlv, last_w["MaCN"], dk["MaDK"],
+                    st.isoformat(timespec="seconds"), en.isoformat(timespec="seconds"),
+                    "Đã đặt", None, None, None, None
+                ))
+                fut_cnt += 1
+                created += 1
 
-        # 95% lich qua khu ('Đã hoàn thành' ~89.5%, 'Hủy' ~10.5% -> tong ~85% hoan thanh, ~10% huy, ~5% dat)
+        # 95% lich qua khu ('Đã hoàn thành' ~85%, 'Hủy' ~10%)
         attempts = 0
-        while created < per_hlv and attempts < per_hlv * 5:
+        while created < per_hlv and attempts < per_hlv * 15:
             attempts += 1
-            d = base_past_start + dt.timedelta(days=rng.randint(0, past_days))
+            dk = past_regs[past_idx % len(past_regs)]
+            past_idx += 1
+            win_start = dk["NgayBatDau"]
+            win_end = min(ref_day, dk["NgayKetThuc"])
+            if win_start > win_end:
+                continue
+            d = win_start + dt.timedelta(days=rng.randint(0, (win_end - win_start).days))
             hr = slot_hours[attempts % len(slot_hours)]
             st = dt.datetime.combine(d, dt.time(hr, 0))
             en = st + dt.timedelta(hours=1)
@@ -397,13 +416,11 @@ def generate_pt_bookings(rng: random.Random, h: dict, packages: list[tuple], tar
             if not matched_w or not branch_has_pt(h["pt_services"][matched_w["MaCN"]], st, en):
                 continue
 
-            dk = dk_pt[dk_idx % len(dk_pt)]
-            dk_idx += 1
             used_slots.add((hlv, st))
             is_cancel = (attempts % 10 == 0)
             if is_cancel:
                 bookings.append((
-                    dk[1], hlv, matched_w["MaCN"], dk[0],
+                    dk["MaHV"], hlv, matched_w["MaCN"], dk["MaDK"],
                     st.isoformat(timespec="seconds"), en.isoformat(timespec="seconds"),
                     "Hủy", None, None, None, None
                 ))
@@ -412,13 +429,13 @@ def generate_pt_bookings(rng: random.Random, h: dict, packages: list[tuple], tar
                 rating = rng.choices([5, 4, 3, 2, 1, None], weights=[45, 25, 8, 2, 1, 19])[0]
                 comment = rng.choice(REVIEWS_GOOD) if rating is not None else None
                 bookings.append((
-                    dk[1], hlv, matched_w["MaCN"], dk[0],
+                    dk["MaHV"], hlv, matched_w["MaCN"], dk["MaDK"],
                     st.isoformat(timespec="seconds"), en.isoformat(timespec="seconds"),
                     "Đã hoàn thành", rating, comment, matched_w["MaCongTac"], rate
                 ))
             created += 1
 
-    return dk_pt, bookings
+    return bookings
 
 
 def sql_gzip_insert(table: str, cols: list[tuple[str, str]], rows: list[tuple], chunk_size: int = 2500) -> str:
@@ -441,8 +458,8 @@ WITH ({mapping}) AS j;
 """
 
 
-def build_sql_for_db(db_name: str, is_physical: bool, packages, products, ton_kho, imports, cardex, dk_pt, bookings) -> str:
-    parts = [f"""-- TUAN-02 | Nap du lieu Lat cat 2 vao [{db_name}]
+def build_sql_for_db(db_name: str, is_physical: bool, packages, products, ton_kho, imports, cardex, bookings, mode: str = "all") -> str:
+    parts = [f"""-- TUAN-02 | Nap du lieu Lat cat 2 vao [{db_name}] (mode={mode})
 USE [{db_name}];
 SET NOCOUNT ON;
 SET ANSI_NULLS ON;
@@ -451,9 +468,10 @@ SET QUOTED_IDENTIFIER ON;
     if is_physical:
         parts.append("EXEC sys.sp_set_session_context @key = N'IsBulkSeeding', @value = 1;\n")
 
-    # 1. Xoa du lieu Lat cat 2 cu (neu chay lai) theo thu tu nguoc FK
-    if is_physical:
-        parts.append("""
+    if mode in ("all", "catalog"):
+        # 1. Xoa du lieu danh muc & kho cu (neu chay lai) theo thu tu nguoc FK
+        if is_physical:
+            parts.append("""
 IF EXISTS (SELECT 1 FROM dbo.LICH_HEN_PT)
 BEGIN
     DISABLE TRIGGER dbo.TRG_LICH_HEN_PT_BlockDelete ON dbo.LICH_HEN_PT;
@@ -471,8 +489,8 @@ DELETE FROM dbo.TON_KHO;
 DELETE FROM dbo.SAN_PHAM_BAN_LE;
 DELETE FROM dbo.LOAI_SAN_PHAM;
 """)
-    else:
-        parts.append("""
+        else:
+            parts.append("""
 DELETE FROM dbo.LICH_HEN_PT;
 DELETE FROM dbo.LICH_SU_TON_KHO;
 DELETE FROM dbo.DON_NHAP_HANG;
@@ -480,82 +498,79 @@ DELETE FROM dbo.TON_KHO;
 DELETE FROM dbo.SAN_PHAM_BAN_LE;
 DELETE FROM dbo.LOAI_SAN_PHAM;
 """)
-    # Chi xoa GOI_DICH_VU neu chua co CT_HOA_DON hoac DANG_KY_GOI ngoai DKPT
-    parts.append("""
-IF NOT EXISTS (SELECT 1 FROM dbo.DANG_KY_GOI WHERE MaDK NOT LIKE 'DKPT%')
+
+        # 2. Seed LOAI_SAN_PHAM
+        parts.append(sql_gzip_insert("LOAI_SAN_PHAM", [("MaLoaiSP", "VARCHAR(20)"), ("TenLoaiSP", "NVARCHAR(100)")], PRODUCT_CATEGORIES))
+
+        # 3. Seed GOI_DICH_VU (chi chen neu chua co)
+        goi_cols = [("MaGoi", "VARCHAR(20)"), ("TenGoi", "NVARCHAR(150)"), ("MaLoaiDV", "VARCHAR(20)"), ("ThoiHan", "INT"), ("SoBuoiPT", "INT"), ("Gia", "DECIMAL(18,2)")]
+        goi_rows = [r[:6] for r in packages]
+        if is_physical:
+            goi_cols.append(("TrangThai", "NVARCHAR(20)"))
+            goi_rows = packages
+        parts.append("IF NOT EXISTS (SELECT 1 FROM dbo.GOI_DICH_VU)\nBEGIN\n" + sql_gzip_insert("GOI_DICH_VU", goi_cols, goi_rows) + "\nEND;\n")
+
+        # 4. Seed SAN_PHAM_BAN_LE
+        sp_cols = [("MaSP", "VARCHAR(20)"), ("TenSP", "NVARCHAR(150)"), ("MaLoaiSP", "VARCHAR(20)"), ("DonViTinh", "NVARCHAR(30)"), ("NguongTonToiThieu", "INT"), ("GiaBan", "DECIMAL(18,2)")]
+        sp_rows = [r[:6] for r in products]
+        if is_physical:
+            sp_cols.append(("TrangThai", "NVARCHAR(20)"))
+            sp_rows = products
+        parts.append(sql_gzip_insert("SAN_PHAM_BAN_LE", sp_cols, sp_rows))
+
+        # 5. Seed TON_KHO (1.800 dong)
+        tk_cols = [("MaCN", "VARCHAR(20)"), ("MaSP", "VARCHAR(20)"), ("SoLuong", "INT"), ("TrangThai", "NVARCHAR(30)")]
+        parts.append(sql_gzip_insert("TON_KHO", tk_cols, ton_kho))
+
+        # 6. Seed DON_NHAP_HANG (3.300 dong)
+        if is_physical:
+            dn_cols = [("MaDonNhap", "VARCHAR(20)"), ("MaCN", "VARCHAR(20)"), ("MaSP", "VARCHAR(20)"), ("SoLuong", "INT"), ("DonGia", "DECIMAL(18,2)"), ("NgayNhap", "DATETIME2(0)"), ("MaNVNhap", "VARCHAR(20)"), ("GhiChu", "NVARCHAR(255)")]
+            dn_rows = imports
+        else:
+            dn_cols = [("MaDonNhap", "VARCHAR(20)"), ("MaCN", "VARCHAR(20)"), ("MaSP", "VARCHAR(20)"), ("SoLuong", "INT"), ("DonGia", "DECIMAL(18,2)")]
+            dn_rows = [r[:5] for r in imports]
+        parts.append(sql_gzip_insert("DON_NHAP_HANG", dn_cols, dn_rows))
+
+        # 7. Seed LICH_SU_TON_KHO (84.300 dong)
+        if is_physical:
+            lstk_cols = [
+                ("MaCN", "VARCHAR(20)"), ("MaSP", "VARCHAR(20)"), ("ThoiDiem", "DATETIME2(0)"),
+                ("LoaiBienDong", "NVARCHAR(20)"), ("SoLuongThayDoi", "INT"), ("SoLuongSauBienDong", "INT"),
+                ("MaChungTu", "VARCHAR(30)"), ("MaNVThucHien", "VARCHAR(20)"), ("LyDo", "NVARCHAR(255)")
+            ]
+            lstk_rows = cardex
+        else:
+            lstk_cols = [("MaCN", "VARCHAR(20)"), ("MaSP", "VARCHAR(20)"), ("SoLuongHienTai", "INT")]
+            lstk_rows = [(r[0], r[1], r[5]) for r in cardex]
+        parts.append(sql_gzip_insert("LICH_SU_TON_KHO", lstk_cols, lstk_rows))
+
+    if mode in ("all", "pt"):
+        if mode == "pt":
+            if is_physical:
+                parts.append("""
+IF EXISTS (SELECT 1 FROM dbo.LICH_HEN_PT)
 BEGIN
-    DELETE FROM dbo.DANG_KY_GOI WHERE MaDK LIKE 'DKPT%';
-    DELETE FROM dbo.GOI_DICH_VU;
+    DISABLE TRIGGER dbo.TRG_LICH_HEN_PT_BlockDelete ON dbo.LICH_HEN_PT;
+    DELETE FROM dbo.LICH_HEN_PT;
+    ENABLE TRIGGER dbo.TRG_LICH_HEN_PT_BlockDelete ON dbo.LICH_HEN_PT;
 END;
 """)
+            else:
+                parts.append("DELETE FROM dbo.LICH_HEN_PT;\n")
 
-    # 2. Seed LOAI_SAN_PHAM
-    parts.append(sql_gzip_insert("LOAI_SAN_PHAM", [("MaLoaiSP", "VARCHAR(20)"), ("TenLoaiSP", "NVARCHAR(100)")], PRODUCT_CATEGORIES))
-
-    # 3. Seed GOI_DICH_VU (chi chen neu chua co)
-    goi_cols = [("MaGoi", "VARCHAR(20)"), ("TenGoi", "NVARCHAR(150)"), ("MaLoaiDV", "VARCHAR(20)"), ("ThoiHan", "INT"), ("SoBuoiPT", "INT"), ("Gia", "DECIMAL(18,2)")]
-    goi_rows = [r[:6] for r in packages]
-    if is_physical:
-        goi_cols.append(("TrangThai", "NVARCHAR(20)"))
-        goi_rows = packages
-    parts.append("IF NOT EXISTS (SELECT 1 FROM dbo.GOI_DICH_VU)\nBEGIN\n" + sql_gzip_insert("GOI_DICH_VU", goi_cols, goi_rows) + "\nEND;\n")
-
-    # 4. Seed SAN_PHAM_BAN_LE
-    sp_cols = [("MaSP", "VARCHAR(20)"), ("TenSP", "NVARCHAR(150)"), ("MaLoaiSP", "VARCHAR(20)"), ("DonViTinh", "NVARCHAR(30)"), ("NguongTonToiThieu", "INT"), ("GiaBan", "DECIMAL(18,2)")]
-    sp_rows = [r[:6] for r in products]
-    if is_physical:
-        sp_cols.append(("TrangThai", "NVARCHAR(20)"))
-        sp_rows = products
-    parts.append(sql_gzip_insert("SAN_PHAM_BAN_LE", sp_cols, sp_rows))
-
-    # 5. Seed TON_KHO (1.800 dong)
-    tk_cols = [("MaCN", "VARCHAR(20)"), ("MaSP", "VARCHAR(20)"), ("SoLuong", "INT"), ("TrangThai", "NVARCHAR(30)")]
-    parts.append(sql_gzip_insert("TON_KHO", tk_cols, ton_kho))
-
-    # 6. Seed DON_NHAP_HANG (3.000 dong)
-    if is_physical:
-        dn_cols = [("MaDonNhap", "VARCHAR(20)"), ("MaCN", "VARCHAR(20)"), ("MaSP", "VARCHAR(20)"), ("SoLuong", "INT"), ("DonGia", "DECIMAL(18,2)"), ("NgayNhap", "DATETIME2(0)"), ("MaNVNhap", "VARCHAR(20)"), ("GhiChu", "NVARCHAR(255)")]
-        dn_rows = imports
-    else:
-        dn_cols = [("MaDonNhap", "VARCHAR(20)"), ("MaCN", "VARCHAR(20)"), ("MaSP", "VARCHAR(20)"), ("SoLuong", "INT"), ("DonGia", "DECIMAL(18,2)")]
-        dn_rows = [r[:5] for r in imports]
-    parts.append(sql_gzip_insert("DON_NHAP_HANG", dn_cols, dn_rows))
-
-    # 7. Seed LICH_SU_TON_KHO (84.000 dong)
-    if is_physical:
-        lstk_cols = [
-            ("MaCN", "VARCHAR(20)"), ("MaSP", "VARCHAR(20)"), ("ThoiDiem", "DATETIME2(0)"),
-            ("LoaiBienDong", "NVARCHAR(20)"), ("SoLuongThayDoi", "INT"), ("SoLuongSauBienDong", "INT"),
-            ("MaChungTu", "VARCHAR(30)"), ("MaNVThucHien", "VARCHAR(20)"), ("LyDo", "NVARCHAR(255)")
-        ]
-        lstk_rows = cardex
-    else:
-        lstk_cols = [("MaCN", "VARCHAR(20)"), ("MaSP", "VARCHAR(20)"), ("SoLuongHienTai", "INT")]
-        lstk_rows = [(r[0], r[1], r[5]) for r in cardex]
-    parts.append(sql_gzip_insert("LICH_SU_TON_KHO", lstk_cols, lstk_rows))
-
-    # 8. Seed DANG_KY_GOI (chi chen neu chua co goi PT tu TUNG-02)
-    if is_physical:
-        dk_cols = [("MaDK", "VARCHAR(20)"), ("MaHV", "VARCHAR(20)"), ("MaGoi", "VARCHAR(20)"), ("MaLoaiDV", "VARCHAR(20)"), ("MaHD", "VARCHAR(20)"), ("MaCTHD", "INT"), ("NgayBatDau", "DATE"), ("NgayKetThuc", "DATE"), ("TrangThai", "NVARCHAR(20)"), ("SoBuoiPTConLai", "INT")]
-        dk_rows = dk_pt
-    else:
-        dk_cols = [("MaDK", "VARCHAR(20)"), ("MaHD", "VARCHAR(20)"), ("MaCTHD", "INT"), ("NgayBatDau", "DATE"), ("NgayKetThuc", "DATE"), ("TrangThai", "NVARCHAR(20)"), ("SoBuoiPTConLai", "INT")]
-        dk_rows = [(r[0], r[4], r[5], r[6], r[7], r[8], r[9]) for r in dk_pt]
-    parts.append("IF NOT EXISTS (SELECT 1 FROM dbo.DANG_KY_GOI WHERE SoBuoiPTConLai IS NOT NULL)\nBEGIN\n" + sql_gzip_insert("DANG_KY_GOI", dk_cols, dk_rows) + "\nEND;\n")
-
-    # 9. Seed LICH_HEN_PT (>= 100.000 dong)
-    if is_physical:
-        lh_cols = [
-            ("MaHV", "VARCHAR(20)"), ("MaHLV", "VARCHAR(20)"), ("MaCN", "VARCHAR(20)"), ("MaDK", "VARCHAR(20)"),
-            ("BatDau", "DATETIME2(0)"), ("KetThuc", "DATETIME2(0)"), ("TrangThai", "NVARCHAR(20)"),
-            ("DiemDanhGia", "TINYINT"), ("NhanXetHV", "NVARCHAR(255)"),
-            ("MaCongTacSnapshot", "VARCHAR(20)"), ("DonGiaHoaHongSnapshot", "DECIMAL(18,2)")
-        ]
-        lh_rows = bookings
-    else:
-        lh_cols = [("MaHLV", "VARCHAR(20)"), ("MaCN", "VARCHAR(20)"), ("MaDK", "VARCHAR(20)"), ("BatDau", "DATETIME2(0)"), ("KetThuc", "DATETIME2(0)"), ("TrangThai", "NVARCHAR(20)")]
-        lh_rows = [(r[1], r[2], r[3], r[4], r[5], r[6]) for r in bookings]
-    parts.append(sql_gzip_insert("LICH_HEN_PT", lh_cols, lh_rows))
+        # 8. Seed LICH_HEN_PT (>= 100.000 dong, doc truc tiep MaDK tu DANG_KY_GOI cua TUNG-02)
+        if is_physical:
+            lh_cols = [
+                ("MaHV", "VARCHAR(20)"), ("MaHLV", "VARCHAR(20)"), ("MaCN", "VARCHAR(20)"), ("MaDK", "VARCHAR(20)"),
+                ("BatDau", "DATETIME2(0)"), ("KetThuc", "DATETIME2(0)"), ("TrangThai", "NVARCHAR(20)"),
+                ("DiemDanhGia", "TINYINT"), ("NhanXetHV", "NVARCHAR(255)"),
+                ("MaCongTacSnapshot", "VARCHAR(20)"), ("DonGiaHoaHongSnapshot", "DECIMAL(18,2)")
+            ]
+            lh_rows = bookings
+        else:
+            lh_cols = [("MaHLV", "VARCHAR(20)"), ("MaCN", "VARCHAR(20)"), ("MaDK", "VARCHAR(20)"), ("BatDau", "DATETIME2(0)"), ("KetThuc", "DATETIME2(0)"), ("TrangThai", "NVARCHAR(20)")]
+            lh_rows = [(r[1], r[2], r[3], r[4], r[5], r[6]) for r in bookings]
+        parts.append(sql_gzip_insert("LICH_HEN_PT", lh_cols, lh_rows))
 
     if is_physical:
         parts.append("EXEC sys.sp_set_session_context @key = N'IsBulkSeeding', @value = 0;\n")
@@ -601,6 +616,11 @@ SELECT CheckName, SoLoi FROM (
     UNION ALL
     SELECT '5_SnapshotThieu_VD5', COUNT(*) FROM dbo.LICH_HEN_PT
     WHERE TrangThai = N'Đã hoàn thành' AND (MaCongTacSnapshot IS NULL OR DonGiaHoaHongSnapshot IS NULL)
+    UNION ALL
+    SELECT '6_LichPT_NgoaiHanGoi_RB23', COUNT(*) FROM dbo.LICH_HEN_PT lh
+    JOIN dbo.DANG_KY_GOI dk ON dk.MaDK = lh.MaDK
+    WHERE lh.TrangThai <> N'Hủy'
+      AND (CAST(lh.BatDau AS DATE) < dk.NgayBatDau OR CAST(lh.KetThuc AS DATE) > dk.NgayKetThuc)
 ) x;
 """
 
@@ -609,6 +629,8 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--seed", type=int, default=SEED)
     cli.add_argument("--pt-count", type=int, default=102000)
+    cli.add_argument("--mode", choices=["all", "catalog", "pt"], default="all",
+                     help="catalog: chi nap Danh muc & Kho (truoc Tai/Tung); pt: chi nap LICH_HEN_PT (sau Tung); all: nap ca hai")
     cli.add_argument("--output", type=Path, default=HOME / "output" / "tuan02")
     cli.add_argument("--server", help=r"Nạp trực tiếp qua sqlcmd, ví dụ localhost")
     args = cli.parse_args()
@@ -617,7 +639,6 @@ def main():
     h = load_handoff(HANDOFF_DIR)
     packages, products = generate_catalog(rng)
     ton_kho, imports, cardex = generate_inventory(rng, h, products)
-    dk_pt, bookings = generate_pt_bookings(rng, h, packages, args.pt_count)
 
     # Xuat goi dich vu dung chung vao handoff/pt_packages.csv cho Tung & Tai
     with (HANDOFF_DIR / "pt_packages.csv").open("w", encoding="utf-8-sig", newline="") as f:
@@ -626,9 +647,14 @@ def main():
         for p in packages:
             w.writerow(p[:6])
 
+    bookings = []
+    if args.mode in ("all", "pt"):
+        pt_regs = load_pt_registrations(HANDOFF_DIR)
+        bookings = generate_pt_bookings(rng, h, pt_regs, args.pt_count)
+
     args.output.mkdir(parents=True, exist_ok=True)
-    old_sql = build_sql_for_db("FitLifeHub_BCNF_Old", False, packages, products, ton_kho, imports, cardex, dk_pt, bookings)
-    new_sql = build_sql_for_db("FitLifeHub_Physical_New", True, packages, products, ton_kho, imports, cardex, dk_pt, bookings)
+    old_sql = build_sql_for_db("FitLifeHub_BCNF_Old", False, packages, products, ton_kho, imports, cardex, bookings, args.mode)
+    new_sql = build_sql_for_db("FitLifeHub_Physical_New", True, packages, products, ton_kho, imports, cardex, bookings, args.mode)
 
     old_path = args.output / "TUAN_02_Nap_BCNF.sql"
     new_path = args.output / "TUAN_02_Nap_Physical.sql"
@@ -637,7 +663,7 @@ def main():
     new_path.write_text(new_sql, encoding="utf-8-sig")
     val_path.write_text(VALIDATION_SQL, encoding="utf-8-sig")
 
-    print(f"Python PASS | Packages={len(packages)}, Products={len(products)}, TON_KHO={len(ton_kho)}, DON_NHAP_HANG={len(imports)}, LICH_SU_TON_KHO={len(cardex)}, LICH_HEN_PT={len(bookings)}")
+    print(f"Python PASS (mode={args.mode}) | Packages={len(packages)}, Products={len(products)}, TON_KHO={len(ton_kho)}, DON_NHAP_HANG={len(imports)}, LICH_SU_TON_KHO={len(cardex)}, LICH_HEN_PT={len(bookings)}")
 
     if args.server:
         sqlcmd = shutil.which("sqlcmd")
