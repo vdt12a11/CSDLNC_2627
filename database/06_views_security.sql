@@ -158,3 +158,35 @@ GRANT SELECT ON OBJECT::dbo.v_HLV_LichDay TO Role_HLV;
 GRANT SELECT ON OBJECT::dbo.v_QuanLyCN_NhanSu TO Role_QuanLyCN;
 GRANT SELECT ON OBJECT::dbo.v_GiamDoc_NhanSuLuong TO Role_GiamDoc;
 GO
+
+-- Báo cáo doanh thu theo ngày/chi nhánh. Giữ tổng tiền và giảm giá riêng trong
+-- indexed view; phép trừ được tính ở truy vấn bên ngoài để SQL Server tạo index ổn định.
+SET ANSI_NULLS ON;
+SET QUOTED_IDENTIFIER ON;
+SET ANSI_PADDING ON;
+SET ANSI_WARNINGS ON;
+SET CONCAT_NULL_YIELDS_NULL ON;
+SET ARITHABORT ON;
+SET NUMERIC_ROUNDABORT OFF;
+GO
+IF EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.v_DoanhThuChiNhanhNgay') AND name = N'IX_v_DoanhThuChiNhanhNgay')
+    DROP INDEX IX_v_DoanhThuChiNhanhNgay ON dbo.v_DoanhThuChiNhanhNgay;
+GO
+CREATE OR ALTER VIEW dbo.v_DoanhThuChiNhanhNgay
+WITH SCHEMABINDING
+AS
+    SELECT CONVERT(date, hd.NgayLap) AS Ngay,
+           hd.MaCN,
+           COUNT_BIG(*) AS SoHoaDon,
+           SUM(hd.TongTien) AS TongTienHang,
+           SUM(hd.GiamGia) AS TongGiamGia
+    FROM dbo.HOA_DON AS hd
+    WHERE hd.TrangThai = N'Đã thanh toán'
+    GROUP BY CONVERT(date, hd.NgayLap), hd.MaCN;
+GO
+CREATE UNIQUE CLUSTERED INDEX IX_v_DoanhThuChiNhanhNgay
+    ON dbo.v_DoanhThuChiNhanhNgay (Ngay, MaCN);
+GO
+-- SELECT Ngay, MaCN,
+--        CAST(TongTienHang AS DECIMAL(19,2)) - CAST(TongGiamGia AS DECIMAL(19,2)) AS DoanhThuThucTra
+-- FROM dbo.v_DoanhThuChiNhanhNgay WITH (NOEXPAND);
