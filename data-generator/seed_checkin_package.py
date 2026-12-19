@@ -226,7 +226,9 @@ def compute_occupancy_stats(
 ) -> list[dict]:
     """Tinh TongLuotVao va SoNguoiDongThoiMax bang sweep-line theo (Ngay, KhungGio, MaCN)."""
     rows = []
-    for (ngay, gio, ma_cn), total_in in sorted(checkin_counts.items()):
+    all_keys = sorted(set(checkin_counts.keys()) | set(events_by_bucket.keys()))
+    for ngay, gio, ma_cn in all_keys:
+        total_in = checkin_counts.get((ngay, gio, ma_cn), 0)
         events = events_by_bucket.get((ngay, gio, ma_cn), [])
         events.sort(key=lambda x: (x[0], -x[1]))
         cur = 0
@@ -391,15 +393,19 @@ GO
 
 BULK INSERT dbo.CUA_KIEM_SOAT
 FROM N'{p}\\cua_kiem_soat.csv'
-WITH (FIRSTROW = 2, FIELDTERMINATOR = ',', ROWTERMINATOR = '0x0a', CODEPAGE = '65001', TABLOCK);
+WITH (FIRSTROW = 2, FIELDTERMINATOR = ',', ROWTERMINATOR = '0x0a', CODEPAGE = '65001', CHECK_CONSTRAINTS, TABLOCK);
 
 BULK INSERT dbo.DANG_KY_GOI
 FROM N'{p}\\dang_ky_goi_bcnf.csv'
-WITH (FIRSTROW = 2, FIELDTERMINATOR = ',', ROWTERMINATOR = '0x0a', CODEPAGE = '65001', TABLOCK);
+WITH (FIRSTROW = 2, FIELDTERMINATOR = ',', ROWTERMINATOR = '0x0a', CODEPAGE = '65001', CHECK_CONSTRAINTS, TABLOCK);
 
 BULK INSERT dbo.CHECK_IN
 FROM N'{p}\\check_in_bcnf.csv'
-WITH (FIRSTROW = 2, FIELDTERMINATOR = ',', ROWTERMINATOR = '0x0a', CODEPAGE = '65001', KEEPIDENTITY, TABLOCK);
+WITH (FIRSTROW = 2, FIELDTERMINATOR = ',', ROWTERMINATOR = '0x0a', CODEPAGE = '65001', KEEPIDENTITY, CHECK_CONSTRAINTS, TABLOCK);
+
+ALTER TABLE dbo.CUA_KIEM_SOAT WITH CHECK CHECK CONSTRAINT ALL;
+ALTER TABLE dbo.DANG_KY_GOI   WITH CHECK CHECK CONSTRAINT ALL;
+ALTER TABLE dbo.CHECK_IN      WITH CHECK CHECK CONSTRAINT ALL;
 GO
 
 -- 2. Nap vao DB Muc 2: FitLifeHub_Physical_New (bat IsBulkSeeding = 1)
@@ -411,15 +417,15 @@ GO
 
 BULK INSERT dbo.CUA_KIEM_SOAT
 FROM N'{p}\\cua_kiem_soat.csv'
-WITH (FIRSTROW = 2, FIELDTERMINATOR = ',', ROWTERMINATOR = '0x0a', CODEPAGE = '65001', TABLOCK);
+WITH (FIRSTROW = 2, FIELDTERMINATOR = ',', ROWTERMINATOR = '0x0a', CODEPAGE = '65001', CHECK_CONSTRAINTS, TABLOCK);
 
 BULK INSERT dbo.DANG_KY_GOI
 FROM N'{p}\\dang_ky_goi_physical.csv'
-WITH (FIRSTROW = 2, FIELDTERMINATOR = ',', ROWTERMINATOR = '0x0a', CODEPAGE = '65001', TABLOCK);
+WITH (FIRSTROW = 2, FIELDTERMINATOR = ',', ROWTERMINATOR = '0x0a', CODEPAGE = '65001', CHECK_CONSTRAINTS, TABLOCK);
 
 BULK INSERT dbo.CHECK_IN
 FROM N'{p}\\check_in_physical.csv'
-WITH (FIRSTROW = 2, FIELDTERMINATOR = ',', ROWTERMINATOR = '0x0a', CODEPAGE = '65001', KEEPIDENTITY, TABLOCK);
+WITH (FIRSTROW = 2, FIELDTERMINATOR = ',', ROWTERMINATOR = '0x0a', CODEPAGE = '65001', KEEPIDENTITY, CHECK_CONSTRAINTS, TABLOCK);
 
 -- Dong bo 100% LUOT_CHECK_IN_DANG_MO tu CHECK_IN
 INSERT INTO dbo.LUOT_CHECK_IN_DANG_MO (MaHV, MaCheckIn, MaCN, MaCua, ThoiGianVao)
@@ -430,7 +436,13 @@ WHERE ThoiGianRa IS NULL;
 -- Backfill THONG_KE_LAP_DAY_KHUNG_GIO khop 100% voi CHECK_IN
 BULK INSERT dbo.THONG_KE_LAP_DAY_KHUNG_GIO
 FROM N'{p}\\thong_ke_lap_day_khung_gio.csv'
-WITH (FIRSTROW = 2, FIELDTERMINATOR = ',', ROWTERMINATOR = '0x0a', CODEPAGE = '65001', TABLOCK);
+WITH (FIRSTROW = 2, FIELDTERMINATOR = ',', ROWTERMINATOR = '0x0a', CODEPAGE = '65001', CHECK_CONSTRAINTS, TABLOCK);
+
+ALTER TABLE dbo.CUA_KIEM_SOAT               WITH CHECK CHECK CONSTRAINT ALL;
+ALTER TABLE dbo.DANG_KY_GOI                 WITH CHECK CHECK CONSTRAINT ALL;
+ALTER TABLE dbo.CHECK_IN                    WITH CHECK CHECK CONSTRAINT ALL;
+ALTER TABLE dbo.LUOT_CHECK_IN_DANG_MO       WITH CHECK CHECK CONSTRAINT ALL;
+ALTER TABLE dbo.THONG_KE_LAP_DAY_KHUNG_GIO  WITH CHECK CHECK CONSTRAINT ALL;
 
 EXEC sys.sp_set_session_context @key = N'IsBulkSeeding', @value = NULL;
 GO
@@ -524,6 +536,26 @@ def main() -> None:
         phys_pkg_rows,
     )
 
+    # Xuat handoff/pt_registrations.csv cho Lat cat 2 (TUAN-02) doc truc tiep
+    handoff_out = Path(__file__).resolve().parent / "handoff"
+    handoff_out.mkdir(parents=True, exist_ok=True)
+    pt_reg_rows = [
+        {
+            "MaDK": p["MaDK"],
+            "MaHV": p["MaHV"],
+            "NgayBatDau": p["NgayBatDau"].isoformat(),
+            "NgayKetThuc": p["NgayKetThuc"].isoformat(),
+            "SoBuoiPTConLai": p["SoBuoiPTConLai"],
+        }
+        for p in packages
+        if p["MaLoaiDV"] == "DV04" and p["TrangThai"] == "Hoạt động"
+    ]
+    write_csv(
+        handoff_out / "pt_registrations.csv",
+        ["MaDK", "MaHV", "NgayBatDau", "NgayKetThuc", "SoBuoiPTConLai"],
+        pt_reg_rows,
+    )
+
     print(f"[4/5] Sinh CHECK_IN ({args.num_checkins:,} dong) & Backfill THONG_KE_LAP_DAY_KHUNG_GIO...")
     checkins, stats = generate_checkins_and_stats(
         rng, branches, branch_services, gates, packages, args.num_checkins, args.num_open
@@ -560,7 +592,7 @@ def main() -> None:
     open_count = sum(1 for c in checkins if c["ThoiGianRa"] == "")
     print("[5/5] Hoan tat!")
     print(f"  - CUA_KIEM_SOAT: {len(gates):,}")
-    print(f"  - DANG_KY_GOI  : {len(packages):,}")
+    print(f"  - DANG_KY_GOI  : {len(packages):,} (PT hoat dong handoff: {len(pt_reg_rows):,})")
     print(f"  - CHECK_IN     : {len(checkins):,} (17h-20h: {peak_count:,} = {peak_count/len(checkins)*100:.1f}%, dang mo: {open_count})")
     print(f"  - THONG_KE     : {len(stats):,} dong (TongLuotVao = {sum(s['TongLuotVao'] for s in stats):,})")
     print(f"  - SQL loader   : {sql_path}")
