@@ -817,6 +817,27 @@ BEGIN
     SET NOCOUNT ON;
     IF CAST(SESSION_CONTEXT(N'IsBulkSeeding') AS INT) = 1 RETURN;
 
+    -- HDBR01: nhan vien phai dang duoc phan cong tai chi nhanh tren hoa don
+    -- vao thoi diem lap (LICH_SU_CONG_TAC.TuLuc/DenLuc la khoang [TuLuc, DenLuc)).
+    IF OBJECT_ID(N'dbo.LICH_SU_CONG_TAC', N'U') IS NOT NULL
+       AND EXISTS (
+           SELECT 1
+           FROM inserted i
+           WHERE NOT EXISTS (
+               SELECT 1
+               FROM dbo.LICH_SU_CONG_TAC ls
+               WHERE ls.MaNV = i.MaNVLap
+                 AND ls.MaCN = i.MaCN
+                 AND ls.TuLuc <= i.NgayLap
+                 AND (ls.DenLuc IS NULL OR i.NgayLap < ls.DenLuc)
+           )
+       )
+    BEGIN
+        RAISERROR (N'[HDBR01] Nhan vien khong cong tac tai chi nhanh nay vao NgayLap.', 16, 1);
+        ROLLBACK TRANSACTION;
+        RETURN;
+    END;
+
     IF EXISTS (
         SELECT 1
         FROM inserted i
@@ -864,19 +885,22 @@ BEGIN
 
     DECLARE @ChiTieuDelta TABLE (
         MaHV VARCHAR(20) NOT NULL,
-        Thang DATE NOT NULL,
+        NamThang CHAR(6) NOT NULL,
         SoTien DECIMAL(38, 2) NOT NULL,
-        PRIMARY KEY (MaHV, Thang)
+        SoHoaDon INT NOT NULL,
+        PRIMARY KEY (MaHV, NamThang)
     );
-    INSERT INTO @ChiTieuDelta (MaHV, Thang, SoTien)
-    SELECT d.MaHV, DATEFROMPARTS(YEAR(d.NgayLap), MONTH(d.NgayLap), 1), SUM(d.SoTien)
+    INSERT INTO @ChiTieuDelta (MaHV, NamThang, SoTien, SoHoaDon)
+    SELECT d.MaHV, CONVERT(CHAR(6), d.NgayLap, 112), SUM(d.SoTien), SUM(d.SoHoaDon)
     FROM (
-        SELECT MaHV, NgayLap, -SoTienThucTra AS SoTien FROM deleted WHERE TrangThai = N'Đã thanh toán'
+        SELECT MaHV, NgayLap, -SoTienThucTra AS SoTien, -1 AS SoHoaDon
+        FROM deleted WHERE TrangThai = N'Đã thanh toán'
         UNION ALL
-        SELECT MaHV, NgayLap, SoTienThucTra FROM inserted WHERE TrangThai = N'Đã thanh toán'
+        SELECT MaHV, NgayLap, SoTienThucTra, 1
+        FROM inserted WHERE TrangThai = N'Đã thanh toán'
     ) d
-    GROUP BY d.MaHV, DATEFROMPARTS(YEAR(d.NgayLap), MONTH(d.NgayLap), 1)
-    HAVING SUM(d.SoTien) <> 0;
+    GROUP BY d.MaHV, CONVERT(CHAR(6), d.NgayLap, 112)
+    HAVING SUM(d.SoTien) <> 0 OR SUM(d.SoHoaDon) <> 0;
 
     DECLARE @DoanhThuDelta TABLE (
         Ngay DATE NOT NULL,
@@ -901,9 +925,9 @@ BEGIN
 
     IF EXISTS (
         SELECT 1 FROM @ChiTieuDelta d
-        WHERE d.SoTien < 0 AND NOT EXISTS (
+        WHERE (d.SoTien < 0 OR d.SoHoaDon < 0) AND NOT EXISTS (
             SELECT 1 FROM dbo.CHI_TIEU_THANG_HOI_VIEN s WITH (UPDLOCK, HOLDLOCK)
-            WHERE s.MaHV = d.MaHV AND s.Thang = d.Thang
+            WHERE s.MaHV = d.MaHV AND s.NamThang = d.NamThang
         )
     )
     BEGIN
@@ -913,22 +937,24 @@ BEGIN
     END;
 
     UPDATE s WITH (UPDLOCK, SERIALIZABLE)
-    SET s.TongChiTieu = s.TongChiTieu + d.SoTien
+    SET s.TongChiTieuThang = s.TongChiTieuThang + d.SoTien,
+        s.SoHoaDonHopLe = s.SoHoaDonHopLe + d.SoHoaDon
     FROM dbo.CHI_TIEU_THANG_HOI_VIEN s
-    JOIN @ChiTieuDelta d ON d.MaHV = s.MaHV AND d.Thang = s.Thang;
+    JOIN @ChiTieuDelta d ON d.MaHV = s.MaHV AND d.NamThang = s.NamThang;
 
-    INSERT INTO dbo.CHI_TIEU_THANG_HOI_VIEN (MaHV, Thang, TongChiTieu)
-    SELECT d.MaHV, d.Thang, d.SoTien
+    INSERT INTO dbo.CHI_TIEU_THANG_HOI_VIEN
+        (MaHV, NamThang, TongChiTieuThang, SoHoaDonHopLe)
+    SELECT d.MaHV, d.NamThang, d.SoTien, d.SoHoaDon
     FROM @ChiTieuDelta d
-    WHERE d.SoTien > 0 AND NOT EXISTS (
+    WHERE d.SoHoaDon > 0 AND NOT EXISTS (
         SELECT 1 FROM dbo.CHI_TIEU_THANG_HOI_VIEN s WITH (UPDLOCK, HOLDLOCK)
-        WHERE s.MaHV = d.MaHV AND s.Thang = d.Thang
+        WHERE s.MaHV = d.MaHV AND s.NamThang = d.NamThang
     );
 
     IF EXISTS (
         SELECT 1 FROM @DoanhThuDelta d
         WHERE d.SoHoaDon < 0 AND NOT EXISTS (
-            SELECT 1 FROM dbo.THONG_KE_DOANH_THU s WITH (UPDLOCK, HOLDLOCK)
+            SELECT 1 FROM dbo.THONG_KE_DOANH_THU_NGAY s WITH (UPDLOCK, HOLDLOCK)
             WHERE s.Ngay = d.Ngay AND s.MaCN = d.MaCN
         )
     )
@@ -942,14 +968,14 @@ BEGIN
     SET s.SoHoaDonThanhToan = s.SoHoaDonThanhToan + d.SoHoaDon,
         s.TongTienHang = s.TongTienHang + d.TongTienHang,
         s.TongGiamGia = s.TongGiamGia + d.TongGiamGia
-    FROM dbo.THONG_KE_DOANH_THU s
+    FROM dbo.THONG_KE_DOANH_THU_NGAY s
     JOIN @DoanhThuDelta d ON d.Ngay = s.Ngay AND d.MaCN = s.MaCN;
 
-    INSERT INTO dbo.THONG_KE_DOANH_THU (Ngay, MaCN, SoHoaDonThanhToan, TongTienHang, TongGiamGia)
+    INSERT INTO dbo.THONG_KE_DOANH_THU_NGAY (Ngay, MaCN, SoHoaDonThanhToan, TongTienHang, TongGiamGia)
     SELECT d.Ngay, d.MaCN, d.SoHoaDon, d.TongTienHang, d.TongGiamGia
     FROM @DoanhThuDelta d
     WHERE d.SoHoaDon > 0 AND NOT EXISTS (
-        SELECT 1 FROM dbo.THONG_KE_DOANH_THU s WITH (UPDLOCK, HOLDLOCK)
+        SELECT 1 FROM dbo.THONG_KE_DOANH_THU_NGAY s WITH (UPDLOCK, HOLDLOCK)
         WHERE s.Ngay = d.Ngay AND s.MaCN = d.MaCN
     );
 
@@ -973,6 +999,33 @@ BEGIN
         FROM dbo.HOI_VIEN hv
         JOIN @DiemDelta d ON d.MaHV = hv.MaHV;
 
+        IF OBJECT_ID(N'dbo.LICH_SU_DIEM_HANG', N'U') IS NOT NULL
+        BEGIN
+            INSERT dbo.LICH_SU_DIEM_HANG (MaHV, MaHD, LoaiSuKien, DiemThayDoi, TienThayDoi)
+            SELECT i.MaHV, i.MaHD, 'PAYMENT',
+                   CONVERT(INT, FLOOR(i.SoTienThucTra / 100000.0)), i.SoTienThucTra
+            FROM inserted i
+            LEFT JOIN deleted d ON d.MaHD = i.MaHD
+            WHERE i.TrangThai = N'Đã thanh toán'
+              AND (d.MaHD IS NULL OR d.TrangThai <> N'Đã thanh toán')
+              AND NOT EXISTS (
+                  SELECT 1 FROM dbo.LICH_SU_DIEM_HANG h WITH (UPDLOCK, HOLDLOCK)
+                  WHERE h.MaHD = i.MaHD AND h.LoaiSuKien = 'PAYMENT'
+              );
+
+            INSERT dbo.LICH_SU_DIEM_HANG (MaHV, MaHD, LoaiSuKien, DiemThayDoi, TienThayDoi)
+            SELECT i.MaHV, i.MaHD, 'REFUND',
+                   -CONVERT(INT, FLOOR(d.SoTienThucTra / 100000.0)), d.SoTienThucTra
+            FROM inserted i
+            JOIN deleted d ON d.MaHD = i.MaHD
+            WHERE d.TrangThai = N'Đã thanh toán'
+              AND i.TrangThai = N'Đã hoàn tiền'
+              AND NOT EXISTS (
+                  SELECT 1 FROM dbo.LICH_SU_DIEM_HANG h WITH (UPDLOCK, HOLDLOCK)
+                  WHERE h.MaHD = i.MaHD AND h.LoaiSuKien = 'REFUND'
+              );
+        END;
+
         IF OBJECT_ID(N'dbo.HANG_HOI_VIEN', N'U') IS NOT NULL
         BEGIN
             DECLARE @LucTinh DATETIME2(0) = SYSDATETIME();
@@ -985,7 +1038,7 @@ BEGIN
                 SELECT DISTINCT MaHV FROM @ChiTieuDelta
             ), ChiTieu12Thang AS (
                 SELECT a.MaHV,
-                       COALESCE(SUM(ct.TongChiTieu), 0) + COALESCE((
+                       COALESCE(SUM(ct.TongChiTieuThang), 0) + COALESCE((
                            SELECT SUM(hd.SoTienThucTra)
                            FROM dbo.HOA_DON hd
                            WHERE hd.MaHV = a.MaHV
@@ -996,8 +1049,8 @@ BEGIN
                 FROM HoiVienAnhHuong a
                 LEFT JOIN dbo.CHI_TIEU_THANG_HOI_VIEN ct
                   ON ct.MaHV = a.MaHV
-                 AND ct.Thang >= @ThangTronVenDau
-                 AND ct.Thang <= @ThangHienTai
+                 AND ct.NamThang >= CONVERT(CHAR(6), @ThangTronVenDau, 112)
+                 AND ct.NamThang <= CONVERT(CHAR(6), @ThangHienTai, 112)
                 GROUP BY a.MaHV
             )
             UPDATE hv

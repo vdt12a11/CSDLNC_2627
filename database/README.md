@@ -7,4 +7,12 @@ Chạy tuần tự các file từ `01` đến `06` trên SQL Server Management S
 3. `03_triggers_constraints.sql` — Cài đặt toàn bộ Trigger ràng buộc toàn vẹn (RBTV) & đồng bộ thuộc tính dẫn xuất.
 4. `04_stored_procedures.sql` — Cài đặt Stored Procedures giải quyết 5 vấn đề thực tế & 10 kịch bản (Backend sẽ gọi trực tiếp file này).
 5. `05_partitions_indexes.sql` — Tạo **Mức 3**: Partition Function/Scheme (`CHECK_IN`, `HOA_DON`) và toàn bộ Covering/Filtered Indexes.
-6. `06_views_security.sql` — Tạo Views / Indexed Views và phân quyền `DATABASE ROLE` / `GRANT` / `REVOKE`.
+6. `06_views_security.sql` — Tạo indexed view `v_DoanhThuChiNhanhNgay` (yêu cầu chạy trên `FitLifeHub_Physical_New`).
+
+Phần hóa đơn Tài được định nghĩa ở cả schema BCNF và schema vật lý. Bản vật lý
+dùng `CHI_TIEU_THANG_HOI_VIEN.NamThang` dạng `CHAR(6)` (`YYYYMM`) và bảng
+`THONG_KE_DOANH_THU_NGAY`; trigger trong file 03 giữ các bảng này đồng bộ, kiểm
+tra lịch sử công tác của nhân viên, cập nhật điểm/hạng và ghi `LICH_SU_DIEM_HANG`.
+
+`06_views_security.sql` cần chạy sau file 02 và 03. View đọc hóa đơn đã thanh
+toán để hỗ trợ so sánh với bảng tổng hợp theo ngày/chi nhánh.

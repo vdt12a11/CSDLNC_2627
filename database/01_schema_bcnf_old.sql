@@ -116,6 +116,48 @@ CREATE TABLE dbo.CT_HOA_DON (
 );
 GO
 
+-- Luu vet cong diem/hoan diem theo hoa don, chong ghi nhan lap su kien.
+CREATE TABLE dbo.LICH_SU_DIEM_HANG (
+    MaSuKien       BIGINT IDENTITY(1,1) NOT NULL,
+    MaHV           VARCHAR(20)          NOT NULL,
+    MaHD           VARCHAR(20)          NOT NULL,
+    LoaiSuKien     VARCHAR(20)          NOT NULL,
+    DiemThayDoi    INT                  NOT NULL,
+    TienThayDoi    DECIMAL(18,2)        NOT NULL,
+    ThoiDiem       DATETIME2(0)         NOT NULL CONSTRAINT DF_LSDH_ThoiDiem DEFAULT (SYSDATETIME()),
+    CONSTRAINT PK_LICH_SU_DIEM_HANG PRIMARY KEY CLUSTERED (MaSuKien),
+    CONSTRAINT UQ_LSDH_HoaDon_Loai UNIQUE (MaHD, LoaiSuKien),
+    CONSTRAINT CK_LSDH_Loai CHECK (LoaiSuKien IN ('PAYMENT', 'REFUND')),
+    CONSTRAINT CK_LSDH_Tien CHECK (TienThayDoi >= 0)
+);
+GO
+
+CREATE TABLE dbo.CHI_TIEU_THANG_HOI_VIEN (
+    MaHV           VARCHAR(20)     NOT NULL,
+    NamThang       CHAR(6)         NOT NULL,
+    TongChiTieuThang DECIMAL(18,2) NOT NULL CONSTRAINT DF_CTHV_TongChiTieu DEFAULT (0),
+    SoHoaDonHopLe  INT             NOT NULL CONSTRAINT DF_CTHV_SoHoaDon DEFAULT (0),
+    CONSTRAINT PK_CHI_TIEU_THANG_HOI_VIEN PRIMARY KEY CLUSTERED (MaHV, NamThang),
+    CONSTRAINT CK_CTHV_NamThang CHECK (NamThang NOT LIKE '%[^0-9]%' AND RIGHT(NamThang, 2) BETWEEN '01' AND '12'),
+    CONSTRAINT CK_CTHV_TongChiTieu CHECK (TongChiTieuThang >= 0),
+    CONSTRAINT CK_CTHV_SoHoaDon CHECK (SoHoaDonHopLe >= 0)
+);
+GO
+
+CREATE TABLE dbo.THONG_KE_DOANH_THU_NGAY (
+    Ngay                    DATE            NOT NULL,
+    MaCN                    VARCHAR(20)     NOT NULL,
+    SoHoaDonThanhToan       INT             NOT NULL CONSTRAINT DF_TKDT_SoHoaDon DEFAULT (0),
+    TongTienHang            DECIMAL(18,2)   NOT NULL CONSTRAINT DF_TKDT_TongTienHang DEFAULT (0),
+    TongGiamGia             DECIMAL(18,2)   NOT NULL CONSTRAINT DF_TKDT_TongGiamGia DEFAULT (0),
+    DoanhThuThucTra         AS (TongTienHang - TongGiamGia) PERSISTED,
+    CONSTRAINT PK_THONG_KE_DOANH_THU_NGAY PRIMARY KEY CLUSTERED (Ngay, MaCN),
+    CONSTRAINT CK_TKDT_SoHoaDon CHECK (SoHoaDonThanhToan >= 0),
+    CONSTRAINT CK_TKDT_TongTienHang CHECK (TongTienHang >= 0),
+    CONSTRAINT CK_TKDT_TongGiamGia CHECK (TongGiamGia >= 0 AND TongGiamGia <= TongTienHang)
+);
+GO
+
 -- ----------------------------------------------------------------------------
 -- [SLICE 2 - TUAN: DICH VU, SAN PHAM, TON KHO & DAT LICH PT] (TUAN-01)
 -- Luoc do BCNF Giai doan 1 (khong luu ThanhTien, khong luu MaHV/Snapshot/DanhGia
@@ -267,6 +309,10 @@ ALTER TABLE dbo.CT_HOA_DON
     ADD CONSTRAINT FK_CT_HOA_DON_SAN_PHAM
     FOREIGN KEY (MaSP) REFERENCES dbo.SAN_PHAM_BAN_LE (MaSP);
 
+ALTER TABLE dbo.LICH_SU_DIEM_HANG
+    ADD CONSTRAINT FK_LSDH_HOA_DON
+    FOREIGN KEY (MaHD) REFERENCES dbo.HOA_DON (MaHD);
+
 IF OBJECT_ID(N'dbo.HOI_VIEN', N'U') IS NOT NULL
 BEGIN
     ALTER TABLE dbo.HOA_DON
@@ -285,6 +331,24 @@ IF OBJECT_ID(N'dbo.CHI_NHANH', N'U') IS NOT NULL
 BEGIN
     ALTER TABLE dbo.HOA_DON
         ADD CONSTRAINT FK_HOA_DON_CHI_NHANH
+        FOREIGN KEY (MaCN) REFERENCES dbo.CHI_NHANH (MaCN);
+END;
+
+IF OBJECT_ID(N'dbo.HOI_VIEN', N'U') IS NOT NULL
+BEGIN
+    ALTER TABLE dbo.LICH_SU_DIEM_HANG
+        ADD CONSTRAINT FK_LSDH_HOI_VIEN
+        FOREIGN KEY (MaHV) REFERENCES dbo.HOI_VIEN (MaHV);
+
+    ALTER TABLE dbo.CHI_TIEU_THANG_HOI_VIEN
+        ADD CONSTRAINT FK_CTHV_HOI_VIEN
+        FOREIGN KEY (MaHV) REFERENCES dbo.HOI_VIEN (MaHV);
+END;
+
+IF OBJECT_ID(N'dbo.CHI_NHANH', N'U') IS NOT NULL
+BEGIN
+    ALTER TABLE dbo.THONG_KE_DOANH_THU_NGAY
+        ADD CONSTRAINT FK_TKDT_NGAY_CHI_NHANH
         FOREIGN KEY (MaCN) REFERENCES dbo.CHI_NHANH (MaCN);
 END;
 GO

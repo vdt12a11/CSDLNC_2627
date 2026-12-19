@@ -12,15 +12,17 @@ Thư mục chứa script Python sinh dữ liệu giả xác định (đảm bả
 
 ## Sinh và nạp dữ liệu hóa đơn (Tài)
 
-`seed_invoices.py` mặc định tạo đúng **180.000 hóa đơn** và **300.000 chi tiết**;
+`seed_invoice_backfill.py` mặc định tạo đúng **180.000 hóa đơn** và **300.000 chi tiết**;
 phần lớn hóa đơn có trạng thái đã thanh toán để có dữ liệu doanh thu, phần còn lại
 được chia cho chờ thanh toán, hủy và hoàn tiền. Ngày hóa đơn trải từ 2025-01-01
 đến 2026-12-18. Dữ liệu được tạo xác định theo seed, có phân bố chi nhánh theo
 lịch sử công tác hiệu lực tại ngày lập hóa đơn.
 
-Script nạp theo lô trong một transaction, tạm tắt trigger tính tổng trong lúc bơm,
-sau đó điền lại `CHI_TIEU_THANG_HOI_VIEN` và `THONG_KE_DOANH_THU` bằng truy vấn
-tổng hợp SQL theo các hóa đơn đã thanh toán. Script **không xóa dữ liệu** và dừng
+Script nạp theo lô trong một transaction, tạm bỏ qua xử lý trigger trong lúc bơm,
+tạo `DANG_KY_GOI` trỏ về đúng dòng chi tiết bán gói, ghi thẻ kho và trừ tồn cho
+các sản phẩm trong hóa đơn đã thanh toán. Sau đó script backfill
+`CHI_TIEU_THANG_HOI_VIEN`, `THONG_KE_DOANH_THU_NGAY`, `LICH_SU_DIEM_HANG`, điểm
+Loyalty và hạng hội viên. Script **không xóa dữ liệu** và dừng
 nếu các bảng hóa đơn hoặc bảng tổng hợp đã có dữ liệu; hãy dùng database thử nghiệm
 mới hoặc database đã được làm sạch.
 
@@ -37,16 +39,20 @@ mới hoặc database đã được làm sạch.
 
 ```bash
 python -m pip install pyodbc
-python data-generator/seed_invoices.py
+python data-generator/seed_invoice_backfill.py
 ```
 
 Có thể truyền tham số để đổi số dòng, seed, khoảng ngày hoặc kích thước lô:
 
 ```bash
-python data-generator/seed_invoices.py \
+python data-generator/seed_invoice_backfill.py \
   --invoices 180000 --details 300000 --seed 20261218 \
   --start-date 2025-01-01 --end-date 2026-12-18 --batch-size 2000
 ```
 
-Việc chạy script trên SQL Server và kiểm tra kết quả được thực hiện riêng trong
-bước kiểm chứng.
+Sau khi nạp, chạy `data-generator/validate_integrity.sql` trên SSMS. Kết quả cuối
+cùng phải là `Errors = 0`; bảng `TableCounts` liệt kê số dòng từng bảng để chụp
+ảnh nghiệm thu. Các bảng hội viên, hạng hội viên, nhân sự, lịch sử công tác,
+chi nhánh, gói/sản phẩm và tồn kho phải được nạp trước. Có thể chạy
+`data-generator/test_invoice_constraints.sql` để xác nhận dòng có cả `MaGoi` và
+`MaSP` bị constraint từ chối; script tự rollback dữ liệu test.
