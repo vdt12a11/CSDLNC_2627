@@ -56,6 +56,56 @@ def load_package_catalog(handoff_dir: Path | None) -> list[tuple[str, str, int, 
     return list(DEFAULT_PACKAGES)
 
 
+def load_package_sales(
+    rng: random.Random,
+    handoff_dir: Path,
+    package_catalog: list[tuple[str, str, int, int | None]],
+) -> list[dict]:
+    """Doc handoff/package_sales.csv cua Tai va sinh DANG_KY_GOI khop 100% RB06."""
+    sales_path = handoff_dir / "package_sales.csv"
+    catalog_map = {ma_goi: (ma_loai, thoi_han, so_buoi) for ma_goi, ma_loai, thoi_han, so_buoi in package_catalog}
+    packages = []
+    idx = 1
+
+    with sales_path.open("r", encoding="utf-8-sig", newline="") as f:
+        for row in csv.DictReader(f):
+            ma_hd = row["MaHD"].strip()
+            ma_cthd = int(row["MaCTHD"])
+            ma_hv = row["MaHV"].strip()
+            ma_goi = row["MaGoi"].strip()
+            ma_loai_csv = row["MaLoaiDV"].strip()
+            ngay_bd = date.fromisoformat(row["NgayLap"].strip()[:10])
+            so_luong = max(1, int(row["SoLuong"]))
+            trang_thai_hd = row["TrangThaiHD"].strip()
+
+            _, thoi_han, so_buoi_pt = catalog_map.get(
+                ma_goi, (ma_loai_csv, 60, 12 if ma_loai_csv == "DV04" else None)
+            )
+            ngay_kt = ngay_bd + timedelta(days=thoi_han)
+            trang_thai = "Hoạt động" if trang_thai_hd == "Đã thanh toán" else "Đã hủy"
+
+            for _ in range(so_luong):
+                so_buoi_con_lai = None
+                if so_buoi_pt is not None:
+                    so_buoi_con_lai = rng.randint(0, so_buoi_pt) if trang_thai == "Hoạt động" else so_buoi_pt
+
+                packages.append({
+                    "MaDK": f"DK{idx:07d}",
+                    "MaHV": ma_hv,
+                    "MaGoi": ma_goi,
+                    "MaLoaiDV": ma_loai_csv,
+                    "MaHD": ma_hd,
+                    "MaCTHD": ma_cthd,
+                    "NgayBatDau": ngay_bd,
+                    "NgayKetThuc": ngay_kt,
+                    "TrangThai": trang_thai,
+                    "SoBuoiPTConLai": so_buoi_con_lai,
+                })
+                idx += 1
+
+    return packages
+
+
 def load_branches(handoff_dir: Path | None) -> list[dict]:
     """Doc 12 chi nhanh tu handoff/branch_ids.csv hoac tao danh sach mac dinh."""
     if handoff_dir and (handoff_dir / "branch_ids.csv").exists():
@@ -496,8 +546,12 @@ def main() -> None:
     gates = generate_gates(branches)
     write_csv(args.out_dir / "cua_kiem_soat.csv", ["MaCua", "MaCN", "TenCua", "TrangThai"], gates)
 
-    print(f"[3/5] Sinh DANG_KY_GOI ({args.num_packages:,} dong)...")
-    packages = generate_packages(rng, members, package_catalog, args.num_packages)
+    if handoff and (handoff / "package_sales.csv").exists():
+        print("[3/5] Doc handoff/package_sales.csv cua Tai & sinh DANG_KY_GOI (RB06)...")
+        packages = load_package_sales(rng, handoff, package_catalog)
+    else:
+        print(f"[3/5] Sinh DANG_KY_GOI mac dinh ({args.num_packages:,} dong)...")
+        packages = generate_packages(rng, members, package_catalog, args.num_packages)
     bcnf_pkg_rows = [
         {
             "MaDK": p["MaDK"],
