@@ -819,13 +819,13 @@ BEGIN
             WHERE hd.TrangThai = N''Đã thanh toán'' AND ct.MaSP IS NOT NULL
             GROUP BY hd.MaHD, hd.MaCN, ct.MaSP
         ) sold
-        LEFT JOIN (
+        FULL OUTER JOIN (
             SELECT MaChungTu, MaCN, MaSP, SUM(-SoLuongThayDoi) AS SoLuong
             FROM dbo.LICH_SU_TON_KHO
             WHERE LoaiBienDong = N''Xuất bán''
             GROUP BY MaChungTu, MaCN, MaSP
         ) stock ON stock.MaChungTu = sold.MaHD AND stock.MaCN = sold.MaCN AND stock.MaSP = sold.MaSP
-        WHERE ISNULL(stock.SoLuong, 0) <> sold.SoLuong;
+        WHERE ISNULL(stock.SoLuong, 0) <> ISNULL(sold.SoLuong, 0);
     ';
 END;
 """
