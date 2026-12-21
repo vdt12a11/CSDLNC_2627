@@ -806,23 +806,28 @@ SELECT CheckName, SoLoi FROM (
     FROM FitLifeHub_BCNF_Old.dbo.DANG_KY_GOI old_dk
     JOIN dbo.DANG_KY_GOI new_dk ON new_dk.MaDK = old_dk.MaDK
     WHERE ISNULL(old_dk.SoBuoiPTConLai, -1) <> ISNULL(new_dk.SoBuoiPTConLai, -1)
-    UNION ALL
-    SELECT '9_LechXuatBan_HoaDon_vs_TheKho', COUNT(*)
-    FROM (
-        SELECT hd.MaHD, hd.MaCN, ct.MaSP, SUM(ct.SoLuong) AS SoLuong
-        FROM dbo.HOA_DON hd
-        JOIN dbo.CT_HOA_DON ct ON ct.MaHD = hd.MaHD
-        WHERE hd.TrangThai = N'Đã thanh toán' AND ct.MaSP IS NOT NULL
-        GROUP BY hd.MaHD, hd.MaCN, ct.MaSP
-    ) sold
-    LEFT JOIN (
-        SELECT MaChungTu, MaCN, MaSP, SUM(-SoLuongThayDoi) AS SoLuong
-        FROM dbo.LICH_SU_TON_KHO
-        WHERE LoaiBienDong = N'Xuất bán'
-        GROUP BY MaChungTu, MaCN, MaSP
-    ) stock ON stock.MaChungTu = sold.MaHD AND stock.MaCN = sold.MaCN AND stock.MaSP = sold.MaSP
-    WHERE ISNULL(stock.SoLuong, 0) <> sold.SoLuong
 ) x;
+
+IF OBJECT_ID(N'dbo.HOA_DON', N'U') IS NOT NULL AND OBJECT_ID(N'dbo.CT_HOA_DON', N'U') IS NOT NULL
+BEGIN
+    EXEC sp_executesql N'
+        SELECT ''9_LechXuatBan_HoaDon_vs_TheKho'' AS CheckName, COUNT(*) AS SoLoi
+        FROM (
+            SELECT hd.MaHD, hd.MaCN, ct.MaSP, SUM(ct.SoLuong) AS SoLuong
+            FROM dbo.HOA_DON hd
+            JOIN dbo.CT_HOA_DON ct ON ct.MaHD = hd.MaHD
+            WHERE hd.TrangThai = N''Đã thanh toán'' AND ct.MaSP IS NOT NULL
+            GROUP BY hd.MaHD, hd.MaCN, ct.MaSP
+        ) sold
+        LEFT JOIN (
+            SELECT MaChungTu, MaCN, MaSP, SUM(-SoLuongThayDoi) AS SoLuong
+            FROM dbo.LICH_SU_TON_KHO
+            WHERE LoaiBienDong = N''Xuất bán''
+            GROUP BY MaChungTu, MaCN, MaSP
+        ) stock ON stock.MaChungTu = sold.MaHD AND stock.MaCN = sold.MaCN AND stock.MaSP = sold.MaSP
+        WHERE ISNULL(stock.SoLuong, 0) <> sold.SoLuong;
+    ';
+END;
 """
 
 
