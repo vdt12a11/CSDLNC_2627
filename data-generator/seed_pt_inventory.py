@@ -60,6 +60,27 @@ def parse_dt(val: str) -> dt.datetime | None:
     return dt.datetime.fromisoformat(val)
 
 
+def load_retail_sales(handoff: Path) -> list[dict] | None:
+    path = handoff / "retail_sales.csv"
+    if not path.exists():
+        return None
+    sales = []
+    with path.open("r", encoding="utf-8-sig", newline="") as f:
+        for r in csv.DictReader(f):
+            if (r.get("TrangThaiHD") or "").strip() != "Đã thanh toán":
+                continue
+            sales.append({
+                "MaHD": r["MaHD"].strip(),
+                "MaCTHD": r["MaCTHD"].strip(),
+                "MaCN": r["MaCN"].strip(),
+                "MaSP": r["MaSP"].strip(),
+                "SoLuong": int(r["SoLuong"]),
+                "NgayLap": parse_dt(r["NgayLap"]),
+                "MaNVLap": r["MaNVLap"].strip(),
+            })
+    return sales
+
+
 def load_pt_registrations(handoff: Path) -> list[dict]:
     path = handoff / "pt_registrations.csv"
     if not path.exists():
@@ -218,20 +239,95 @@ def pick_staff(staff_list: list[dict], when: dt.datetime, role_pref: str) -> str
     return fallback[0] if fallback else staff_list[0]["MaNV"]
 
 
-def generate_inventory(rng: random.Random, h: dict, products: list[tuple]):
+def generate_inventory(rng: random.Random, h: dict, products: list[tuple], retail_sales: list[dict] | None = None):
     branches = sorted(h["branches"].keys())
     sp_ids = [p[0] for p in products]
     sp_cost = {p[0]: int(p[5] * 0.65) for p in products}
 
-    # Moi cap (MaCN, MaSP) bat dau tu 0 va tich luy qua 3.000 don nhap + ~79.000 xuat ban + ~2.000 dieu chinh
     balances = {(cn, sp): 0 for cn in branches for sp in sp_ids}
     imports = []
-    cardex = []
+    pair_list = [(cn, sp) for cn in branches for sp in sp_ids]
 
     start_dt = dt.datetime(2025, 1, 1, 8, 0, 0)
     span_days = 714  # den ~15/12/2026
 
-    # 3.000 don nhap hang (chia deu 1.800 cap: it nhat 1-2 don moi cap de ton kho luon duong)
+    # Neu da co handoff/retail_sales.csv cua TAI-02: dung dung chung tu MaHD & SoLuong thuc te
+    if retail_sales:
+        sales_by_pair: dict[tuple[str, str], list[dict]] = defaultdict(list)
+        for s in retail_sales:
+            sales_by_pair[(s["MaCN"], s["MaSP"])].append(s)
+
+        events = []
+        import_id = 1
+        for cn, sp in pair_list:
+            pair_sales = sales_by_pair.get((cn, sp), [])
+            total_sold = sum(s["SoLuong"] for s in pair_sales)
+            earliest_sale = min((s["NgayLap"] for s in pair_sales), default=start_dt + dt.timedelta(days=10))
+            first_imp_dt = min(start_dt, earliest_sale - dt.timedelta(days=1))
+            if first_imp_dt.hour < 6:
+                first_imp_dt = first_imp_dt.replace(hour=8, minute=0, second=0)
+
+            # Don nhap dau tien truoc giao dich ban dau tien, du phu toan bo tong ban + ton du phong
+            init_qty = max(total_sold + rng.randint(40, 120), rng.randint(80, 180))
+            nv = pick_staff(h["staff_by_branch"][cn], first_imp_dt, "Quản lý chi nhánh")
+            ma_dn = f"DN{import_id:06d}"
+            import_id += 1
+            imports.append((ma_dn, cn, sp, init_qty, sp_cost[sp], first_imp_dt.isoformat(timespec="seconds"), nv, "Nhập định kỳ đầu kỳ"))
+            events.append((first_imp_dt, 0, cn, sp, "Nhập kho", init_qty, ma_dn, nv, f"Nhập kho theo đơn {ma_dn}"))
+
+            # Them dot nhap bo sung de dat >= 3.000 don nhap
+            if import_id <= 3000:
+                extra_dt = start_dt + dt.timedelta(days=rng.randint(61, span_days), minutes=rng.randint(0, 600))
+                extra_qty = rng.randint(30, 90)
+                nv2 = pick_staff(h["staff_by_branch"][cn], extra_dt, "Quản lý chi nhánh")
+                ma_dn2 = f"DN{import_id:06d}"
+                import_id += 1
+                imports.append((ma_dn2, cn, sp, extra_qty, sp_cost[sp], extra_dt.isoformat(timespec="seconds"), nv2, "Nhập bổ sung"))
+                events.append((extra_dt, 0, cn, sp, "Nhập kho", extra_qty, ma_dn2, nv2, f"Nhập kho theo đơn {ma_dn2}"))
+
+        while import_id <= 3000:
+            cn = rng.choice(branches)
+            sp = rng.choice(sp_ids)
+            when = start_dt + dt.timedelta(days=rng.randint(15, span_days), minutes=rng.randint(0, 600))
+            qty = rng.randint(30, 90)
+            nv = pick_staff(h["staff_by_branch"][cn], when, "Quản lý chi nhánh")
+            ma_dn = f"DN{import_id:06d}"
+            import_id += 1
+            imports.append((ma_dn, cn, sp, qty, sp_cost[sp], when.isoformat(timespec="seconds"), nv, "Nhập bổ sung"))
+            events.append((when, 0, cn, sp, "Nhập kho", qty, ma_dn, nv, f"Nhập kho theo đơn {ma_dn}"))
+
+        imports_by_pair = defaultdict(list)
+        for ev in events:
+            imports_by_pair[(ev[2], ev[3])].append(ev)
+
+        all_cardex_events = []
+        for cn, sp in pair_list:
+            pair_evs = list(imports_by_pair[(cn, sp)])
+            for s in sales_by_pair.get((cn, sp), []):
+                pair_evs.append((
+                    s["NgayLap"], 1, cn, sp, "Xuất bán", -s["SoLuong"],
+                    s["MaHD"], s["MaNVLap"], f"Xuất bán lẻ theo hóa đơn {s['MaHD']} (CT {s['MaCTHD']})"
+                ))
+            pair_evs.sort(key=lambda x: (x[0], x[1]))
+            bal = 0
+            for when, _, _, _, kind, delta, doc_no, nv, reason in pair_evs:
+                bal += delta
+                if bal < 0:
+                    raise ValueError(f"Tồn kho âm phát sinh cho ({cn}, {sp}) tại {when} (MaChungTu={doc_no}, bal={bal})")
+                all_cardex_events.append((
+                    cn, sp, when.isoformat(timespec="seconds"),
+                    kind, delta, bal, doc_no, nv, reason
+                ))
+            balances[(cn, sp)] = bal
+
+        ton_kho = [
+            (cn, sp, balances[(cn, sp)], "Hết hàng" if balances[(cn, sp)] == 0 else "Đang bán")
+            for cn, sp in pair_list
+        ]
+        return ton_kho, imports, all_cardex_events
+
+    # Fallback khi chua co retail_sales.csv (chay --mode catalog truoc TAI-02)
+    # Moi cap (MaCN, MaSP) bat dau tu 0 va tich luy qua 3.000 don nhap + ~79.000 xuat ban + ~2.000 dieu chinh
     events = []
     import_id = 1
     for cn in branches:
@@ -267,7 +363,6 @@ def generate_inventory(rng: random.Random, h: dict, products: list[tuple]):
 
     all_cardex_events = []
     sale_seq = 1
-    pair_list = [(cn, sp) for cn in branches for sp in sp_ids]
     # 81.000 bien dong xuat ban / dieu chinh (45 dong / cap -> 81.000 + 3.000 nhap = 84.000 dong)
     for cn, sp in pair_list:
         pair_evs = list(imports_by_pair[(cn, sp)])
@@ -527,11 +622,32 @@ DELETE FROM dbo.LOAI_SAN_PHAM;
             sp_rows = products
         parts.append(sql_gzip_insert("SAN_PHAM_BAN_LE", sp_cols, sp_rows))
 
+    if mode == "inventory":
+        # Chi lam moi kho & the kho (giu nguyen GOI_DICH_VU, SAN_PHAM_BAN_LE, HOA_DON, DANG_KY_GOI, LICH_HEN_PT)
+        if is_physical:
+            parts.append("""
+DELETE FROM dbo.LICH_SU_TON_KHO;
+IF EXISTS (SELECT 1 FROM dbo.DON_NHAP_HANG)
+BEGIN
+    DISABLE TRIGGER dbo.TRG_DON_NHAP_HANG_BatBien ON dbo.DON_NHAP_HANG;
+    DELETE FROM dbo.DON_NHAP_HANG;
+    ENABLE TRIGGER dbo.TRG_DON_NHAP_HANG_BatBien ON dbo.DON_NHAP_HANG;
+END;
+DELETE FROM dbo.TON_KHO;
+""")
+        else:
+            parts.append("""
+DELETE FROM dbo.LICH_SU_TON_KHO;
+DELETE FROM dbo.DON_NHAP_HANG;
+DELETE FROM dbo.TON_KHO;
+""")
+
+    if mode in ("all", "catalog", "inventory"):
         # 5. Seed TON_KHO (1.800 dong)
         tk_cols = [("MaCN", "VARCHAR(20)"), ("MaSP", "VARCHAR(20)"), ("SoLuong", "INT"), ("TrangThai", "NVARCHAR(30)")]
         parts.append(sql_gzip_insert("TON_KHO", tk_cols, ton_kho))
 
-        # 6. Seed DON_NHAP_HANG (3.300 dong)
+        # 6. Seed DON_NHAP_HANG (>= 3.000 dong)
         if is_physical:
             dn_cols = [("MaDonNhap", "VARCHAR(20)"), ("MaCN", "VARCHAR(20)"), ("MaSP", "VARCHAR(20)"), ("SoLuong", "INT"), ("DonGia", "DECIMAL(18,2)"), ("NgayNhap", "DATETIME2(0)"), ("MaNVNhap", "VARCHAR(20)"), ("GhiChu", "NVARCHAR(255)")]
             dn_rows = imports
@@ -540,7 +656,7 @@ DELETE FROM dbo.LOAI_SAN_PHAM;
             dn_rows = [r[:5] for r in imports]
         parts.append(sql_gzip_insert("DON_NHAP_HANG", dn_cols, dn_rows))
 
-        # 7. Seed LICH_SU_TON_KHO (84.300 dong)
+        # 7. Seed LICH_SU_TON_KHO (khop 100% retail_sales.csv neu co)
         if is_physical:
             lstk_cols = [
                 ("MaCN", "VARCHAR(20)"), ("MaSP", "VARCHAR(20)"), ("ThoiDiem", "DATETIME2(0)"),
@@ -690,6 +806,22 @@ SELECT CheckName, SoLoi FROM (
     FROM FitLifeHub_BCNF_Old.dbo.DANG_KY_GOI old_dk
     JOIN dbo.DANG_KY_GOI new_dk ON new_dk.MaDK = old_dk.MaDK
     WHERE ISNULL(old_dk.SoBuoiPTConLai, -1) <> ISNULL(new_dk.SoBuoiPTConLai, -1)
+    UNION ALL
+    SELECT '9_LechXuatBan_HoaDon_vs_TheKho', COUNT(*)
+    FROM (
+        SELECT hd.MaHD, hd.MaCN, ct.MaSP, SUM(ct.SoLuong) AS SoLuong
+        FROM dbo.HOA_DON hd
+        JOIN dbo.CT_HOA_DON ct ON ct.MaHD = hd.MaHD
+        WHERE hd.TrangThai = N'Đã thanh toán' AND ct.MaSP IS NOT NULL
+        GROUP BY hd.MaHD, hd.MaCN, ct.MaSP
+    ) sold
+    LEFT JOIN (
+        SELECT MaChungTu, MaCN, MaSP, SUM(-SoLuongThayDoi) AS SoLuong
+        FROM dbo.LICH_SU_TON_KHO
+        WHERE LoaiBienDong = N'Xuất bán'
+        GROUP BY MaChungTu, MaCN, MaSP
+    ) stock ON stock.MaChungTu = sold.MaHD AND stock.MaCN = sold.MaCN AND stock.MaSP = sold.MaSP
+    WHERE ISNULL(stock.SoLuong, 0) <> sold.SoLuong
 ) x;
 """
 
@@ -698,8 +830,8 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--seed", type=int, default=SEED)
     cli.add_argument("--pt-count", type=int, default=102000)
-    cli.add_argument("--mode", choices=["all", "catalog", "pt"], default="all",
-                     help="catalog: chi nap Danh muc & Kho (truoc Tai/Tung); pt: chi nap LICH_HEN_PT (sau Tung); all: nap ca hai")
+    cli.add_argument("--mode", choices=["all", "catalog", "inventory", "pt"], default="all",
+                     help="catalog: nap Danh muc & Kho tam (truoc Tai/Tung); inventory: nap lai Kho/The kho khop retail_sales.csv (sau Tai); pt: chi nap LICH_HEN_PT (sau Tung); all: nap toan bo")
     cli.add_argument("--output", type=Path, default=HOME / "output" / "tuan02")
     cli.add_argument("--server", help=r"Nạp trực tiếp qua sqlcmd, ví dụ localhost")
     args = cli.parse_args()
@@ -707,7 +839,18 @@ def main():
     rng = random.Random(args.seed)
     h = load_handoff(HANDOFF_DIR)
     packages, products = generate_catalog(rng)
-    ton_kho, imports, cardex = generate_inventory(rng, h, products)
+
+    retail_sales = load_retail_sales(HANDOFF_DIR)
+    if args.mode == "inventory" and not retail_sales:
+        raise FileNotFoundError(
+            f"Thiếu tệp {HANDOFF_DIR / 'retail_sales.csv'} từ [P1 - TAI-02]. Hãy chạy TAI-02 để xuất retail_sales.csv trước khi chạy --mode inventory."
+        )
+    if retail_sales:
+        print(f"Loaded handoff/retail_sales.csv: {len(retail_sales)} dòng bán lẻ đã thanh toán (khớp 100% MaHD).")
+    else:
+        print("Chưa có handoff/retail_sales.csv -> dùng dữ liệu kho tạm để TAI-02 có tồn kho ban đầu.")
+
+    ton_kho, imports, cardex = generate_inventory(rng, h, products, retail_sales)
 
     # Xuat goi dich vu dung chung vao handoff/pt_packages.csv cho Tung & Tai
     with (HANDOFF_DIR / "pt_packages.csv").open("w", encoding="utf-8-sig", newline="") as f:
