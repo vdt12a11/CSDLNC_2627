@@ -991,6 +991,319 @@ END;
 GO
 
 -- ============================================================================
--- [SLICE 4 - TAI: TRIGGERS HOA_DON, CT_HOA_DON, LOYALTY]
--- (Placeholder cho TAI-01)
+-- [SLICE 4 - TRIGGERS HOA_DON, CT_HOA_DON, LOYALTY]
 -- ============================================================================
+
+-- ----------------------------------------------------------------------------
+-- 4.1. TRG_CT_HOA_DON_UpdateInvoiceTotal (HDBR02, HDBR03)
+--  - Dong bo TongTien tu cac dong chi tiet khi hoa don con cho thanh toan.
+--  - Khong cho sua dong chi tiet sau khi hoa don da duoc xu ly.
+-- ----------------------------------------------------------------------------
+CREATE OR ALTER TRIGGER dbo.TRG_CT_HOA_DON_UpdateInvoiceTotal
+ON dbo.CT_HOA_DON
+AFTER INSERT, UPDATE, DELETE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF CAST(SESSION_CONTEXT(N'IsBulkSeeding') AS INT) = 1 RETURN;
+
+    DECLARE @HoaDonAnhHuong TABLE (MaHD VARCHAR(20) NOT NULL PRIMARY KEY);
+    INSERT INTO @HoaDonAnhHuong (MaHD)
+    SELECT MaHD FROM inserted
+    UNION
+    SELECT MaHD FROM deleted;
+
+    IF EXISTS (
+        SELECT 1
+        FROM @HoaDonAnhHuong a
+        JOIN dbo.HOA_DON hd ON hd.MaHD = a.MaHD
+        WHERE hd.TrangThai <> N'Chờ thanh toán'
+    )
+        THROW 51401, N'[HDBR] Không được sửa chi tiết hóa đơn đã xử lý.', 1;
+
+    IF EXISTS (
+        SELECT 1
+        FROM deleted d
+        WHERE NOT EXISTS (SELECT 1 FROM dbo.CT_HOA_DON ct WHERE ct.MaHD = d.MaHD)
+    )
+        THROW 51402, N'[HDBR] Không được xóa chi tiết cuối cùng của hóa đơn.', 1;
+
+    UPDATE hd
+    SET hd.TongTien = COALESCE(t.TongTien, 0)
+    FROM dbo.HOA_DON hd
+    JOIN @HoaDonAnhHuong a ON a.MaHD = hd.MaHD
+    OUTER APPLY (
+        SELECT SUM(ct.ThanhTien) AS TongTien
+        FROM dbo.CT_HOA_DON ct
+        WHERE ct.MaHD = hd.MaHD
+    ) t
+    WHERE hd.TongTien <> COALESCE(t.TongTien, 0);
+END;
+GO
+
+-- ----------------------------------------------------------------------------
+-- 4.2. TRG_HOA_DON_UpdateLoyaltyAndRevenue (HV04, HV05, HDBR05)
+--  - Cap nhat chi tieu thang va doanh thu ngay theo thay doi trang thai hoa don.
+--  - Hoan tien dao nguoc dung mot lan phan chi tieu/doanh thu cua hoa don.
+--  - Xét hạng trong 12 tháng tính đến thời điểm chạy, gồm cả hai đầu.
+--    Chỉ đọc từng hóa đơn trong tháng đầu và tháng cuối.
+-- ----------------------------------------------------------------------------
+CREATE OR ALTER TRIGGER dbo.TRG_HOA_DON_UpdateLoyaltyAndRevenue
+ON dbo.HOA_DON
+AFTER INSERT, UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF CAST(SESSION_CONTEXT(N'IsBulkSeeding') AS INT) = 1 RETURN;
+
+    IF UPDATE(MaHD) AND EXISTS (SELECT 1 FROM deleted)
+        THROW 51411, N'[HDBR] Không được đổi mã hóa đơn.', 1;
+
+    -- HDBR01 yêu cầu nhân viên làm việc ở đúng chi nhánh lúc lập hóa đơn.
+    -- Khoảng công tác có tính TuLuc và loại trừ DenLuc.
+    IF OBJECT_ID(N'dbo.LICH_SU_CONG_TAC', N'U') IS NOT NULL
+       AND EXISTS (
+           SELECT 1
+           FROM inserted i
+           WHERE NOT EXISTS (
+               SELECT 1
+               FROM dbo.LICH_SU_CONG_TAC ls
+               WHERE ls.MaCongTac = i.MaCongTacLap
+                 AND ls.MaNV = i.MaNVLap
+                 AND ls.MaCN = i.MaCN
+                 AND ls.TuLuc <= i.NgayLap
+                 AND (ls.DenLuc IS NULL OR i.NgayLap < ls.DenLuc)
+           )
+       )
+        THROW 51403, N'[HDBR01] Nhân viên không công tác tại chi nhánh khi lập hóa đơn.', 1;
+
+    IF EXISTS (
+        SELECT 1
+        FROM inserted i
+        JOIN dbo.HOI_VIEN hv ON hv.MaHV = i.MaHV
+        WHERE i.NgayLap < CONVERT(DATETIME2(0), hv.NgayDangKy)
+    )
+        THROW 51404, N'[HDBR] Ngày lập hóa đơn trước ngày đăng ký hội viên.', 1;
+
+    IF EXISTS (
+        SELECT 1
+        FROM inserted i
+        LEFT JOIN deleted d ON d.MaHD = i.MaHD
+        WHERE d.MaHD IS NULL AND i.TrangThai <> N'Chờ thanh toán'
+    )
+        THROW 51405, N'[HDBR] Hóa đơn mới phải ở trạng thái Chờ thanh toán.', 1;
+
+    IF EXISTS (
+        SELECT 1
+        FROM inserted i
+        JOIN deleted d ON d.MaHD = i.MaHD
+        WHERE (d.TrangThai = N'Chờ thanh toán' AND i.TrangThai NOT IN (N'Chờ thanh toán', N'Đã thanh toán', N'Đã hủy'))
+           OR (d.TrangThai = N'Đã thanh toán' AND i.TrangThai NOT IN (N'Đã thanh toán', N'Đã hoàn tiền'))
+           OR (d.TrangThai IN (N'Đã hủy', N'Đã hoàn tiền') AND i.TrangThai <> d.TrangThai)
+    )
+        THROW 51406, N'[HDBR] Chuyển trạng thái hóa đơn không hợp lệ.', 1;
+
+    IF EXISTS (
+        SELECT 1
+        FROM inserted i
+        JOIN deleted d ON d.MaHD = i.MaHD
+        WHERE d.TrangThai <> N'Chờ thanh toán'
+          AND (i.MaHV <> d.MaHV OR i.MaNVLap <> d.MaNVLap OR i.MaCN <> d.MaCN
+               OR i.MaCongTacLap <> d.MaCongTacLap OR i.NgayLap <> d.NgayLap OR i.TongTien <> d.TongTien
+               OR i.GiamGia <> d.GiamGia OR i.HinhThucThanhToan <> d.HinhThucThanhToan)
+    )
+        THROW 51407, N'[HDBR] Không được sửa thông tin hóa đơn đã xử lý.', 1;
+
+    IF EXISTS (
+        SELECT 1
+        FROM inserted i
+        OUTER APPLY (
+            SELECT COUNT_BIG(*) AS SoDong, SUM(ct.ThanhTien) AS TongChiTiet
+            FROM dbo.CT_HOA_DON ct WHERE ct.MaHD = i.MaHD
+        ) t
+        WHERE i.TongTien <> COALESCE(t.TongChiTiet, 0)
+           OR (t.SoDong = 0 AND i.TrangThai <> N'Chờ thanh toán')
+    )
+        THROW 51408, N'[HDBR] Thiếu chi tiết hoặc tổng tiền không khớp chi tiết.', 1;
+
+    DECLARE @ChiTieuDelta TABLE (
+        MaHV VARCHAR(20) NOT NULL,
+        NamThang CHAR(6) NOT NULL,
+        SoTien DECIMAL(19, 2) NOT NULL,
+        SoHoaDon INT NOT NULL,
+        PRIMARY KEY (MaHV, NamThang)
+    );
+    INSERT INTO @ChiTieuDelta (MaHV, NamThang, SoTien, SoHoaDon)
+    SELECT d.MaHV, CONVERT(CHAR(6), d.NgayLap, 112), SUM(d.SoTien), SUM(d.SoHoaDon)
+    FROM (
+        SELECT MaHV, NgayLap, -SoTienThucTra AS SoTien, -1 AS SoHoaDon
+        FROM deleted WHERE TrangThai = N'Đã thanh toán'
+        UNION ALL
+        SELECT MaHV, NgayLap, SoTienThucTra, 1
+        FROM inserted WHERE TrangThai = N'Đã thanh toán'
+    ) d
+    GROUP BY d.MaHV, CONVERT(CHAR(6), d.NgayLap, 112)
+    HAVING SUM(d.SoTien) <> 0 OR SUM(d.SoHoaDon) <> 0;
+
+    DECLARE @DoanhThuDelta TABLE (
+        Ngay DATE NOT NULL,
+        MaCN VARCHAR(20) NOT NULL,
+        SoHoaDon INT NOT NULL,
+        TongTienHang DECIMAL(19, 2) NOT NULL,
+        TongGiamGia DECIMAL(19, 2) NOT NULL,
+        PRIMARY KEY (Ngay, MaCN)
+    );
+    INSERT INTO @DoanhThuDelta (Ngay, MaCN, SoHoaDon, TongTienHang, TongGiamGia)
+    SELECT d.Ngay, d.MaCN, SUM(d.SoHoaDon), SUM(d.TongTienHang), SUM(d.TongGiamGia)
+    FROM (
+        SELECT CAST(NgayLap AS DATE) AS Ngay, MaCN, -1 AS SoHoaDon,
+               -TongTien AS TongTienHang, -GiamGia AS TongGiamGia
+        FROM deleted WHERE TrangThai = N'Đã thanh toán'
+        UNION ALL
+        SELECT CAST(NgayLap AS DATE), MaCN, 1, TongTien, GiamGia
+        FROM inserted WHERE TrangThai = N'Đã thanh toán'
+    ) d
+    GROUP BY d.Ngay, d.MaCN
+    HAVING SUM(d.SoHoaDon) <> 0 OR SUM(d.TongTienHang) <> 0 OR SUM(d.TongGiamGia) <> 0;
+
+    IF EXISTS (
+        SELECT 1 FROM @ChiTieuDelta d
+        WHERE (d.SoTien < 0 OR d.SoHoaDon < 0) AND NOT EXISTS (
+            SELECT 1 FROM dbo.CHI_TIEU_THANG_HOI_VIEN s WITH (UPDLOCK, HOLDLOCK)
+            WHERE s.MaHV = d.MaHV AND s.NamThang = d.NamThang
+        )
+    )
+        THROW 51409, N'[HDBR] Thiếu dòng chi tiêu tháng để trừ giao dịch cũ.', 1;
+
+    UPDATE s WITH (UPDLOCK, SERIALIZABLE)
+    SET s.TongChiTieuThang = s.TongChiTieuThang + d.SoTien,
+        s.SoHoaDonHopLe = s.SoHoaDonHopLe + d.SoHoaDon
+    FROM dbo.CHI_TIEU_THANG_HOI_VIEN s
+    JOIN @ChiTieuDelta d ON d.MaHV = s.MaHV AND d.NamThang = s.NamThang;
+
+    INSERT INTO dbo.CHI_TIEU_THANG_HOI_VIEN
+        (MaHV, NamThang, TongChiTieuThang, SoHoaDonHopLe)
+    SELECT d.MaHV, d.NamThang, d.SoTien, d.SoHoaDon
+    FROM @ChiTieuDelta d
+    WHERE d.SoHoaDon > 0 AND NOT EXISTS (
+        SELECT 1 FROM dbo.CHI_TIEU_THANG_HOI_VIEN s WITH (UPDLOCK, HOLDLOCK)
+        WHERE s.MaHV = d.MaHV AND s.NamThang = d.NamThang
+    );
+
+    IF EXISTS (
+        SELECT 1 FROM @DoanhThuDelta d
+        WHERE d.SoHoaDon < 0 AND NOT EXISTS (
+            SELECT 1 FROM dbo.THONG_KE_DOANH_THU_NGAY s WITH (UPDLOCK, HOLDLOCK)
+            WHERE s.Ngay = d.Ngay AND s.MaCN = d.MaCN
+        )
+    )
+        THROW 51410, N'[HDBR] Thiếu dòng doanh thu ngày để trừ giao dịch cũ.', 1;
+
+    UPDATE s WITH (UPDLOCK, SERIALIZABLE)
+    SET s.SoHoaDonThanhToan = s.SoHoaDonThanhToan + d.SoHoaDon,
+        s.TongTienHang = s.TongTienHang + d.TongTienHang,
+        s.TongGiamGia = s.TongGiamGia + d.TongGiamGia
+    FROM dbo.THONG_KE_DOANH_THU_NGAY s
+    JOIN @DoanhThuDelta d ON d.Ngay = s.Ngay AND d.MaCN = s.MaCN;
+
+    INSERT INTO dbo.THONG_KE_DOANH_THU_NGAY (Ngay, MaCN, SoHoaDonThanhToan, TongTienHang, TongGiamGia)
+    SELECT d.Ngay, d.MaCN, d.SoHoaDon, d.TongTienHang, d.TongGiamGia
+    FROM @DoanhThuDelta d
+    WHERE d.SoHoaDon > 0 AND NOT EXISTS (
+        SELECT 1 FROM dbo.THONG_KE_DOANH_THU_NGAY s WITH (UPDLOCK, HOLDLOCK)
+        WHERE s.Ngay = d.Ngay AND s.MaCN = d.MaCN
+    );
+
+    IF OBJECT_ID(N'dbo.HOI_VIEN', N'U') IS NOT NULL
+    BEGIN
+        DECLARE @DiemDelta TABLE (MaHV VARCHAR(20) NOT NULL PRIMARY KEY, Diem BIGINT NOT NULL);
+        INSERT INTO @DiemDelta (MaHV, Diem)
+        SELECT d.MaHV, SUM(d.Diem)
+        FROM (
+            SELECT MaHV, -CONVERT(BIGINT, FLOOR(SoTienThucTra / 100000.0)) AS Diem
+            FROM deleted WHERE TrangThai = N'Đã thanh toán'
+            UNION ALL
+            SELECT MaHV, CONVERT(BIGINT, FLOOR(SoTienThucTra / 100000.0))
+            FROM inserted WHERE TrangThai = N'Đã thanh toán'
+        ) d
+        GROUP BY d.MaHV
+        HAVING SUM(d.Diem) <> 0;
+
+        UPDATE hv
+        SET hv.DiemLoyalty = hv.DiemLoyalty + d.Diem
+        FROM dbo.HOI_VIEN hv
+        JOIN @DiemDelta d ON d.MaHV = hv.MaHV;
+
+        IF OBJECT_ID(N'dbo.LICH_SU_DIEM_HANG', N'U') IS NOT NULL
+        BEGIN
+            INSERT dbo.LICH_SU_DIEM_HANG (MaHV, MaHD, LoaiSuKien, DiemThayDoi, TienThayDoi)
+            SELECT i.MaHV, i.MaHD, 'PAYMENT',
+                   CONVERT(INT, FLOOR(i.SoTienThucTra / 100000.0)), i.SoTienThucTra
+            FROM inserted i
+            LEFT JOIN deleted d ON d.MaHD = i.MaHD
+            WHERE i.TrangThai = N'Đã thanh toán'
+              AND (d.MaHD IS NULL OR d.TrangThai <> N'Đã thanh toán')
+              AND NOT EXISTS (
+                  SELECT 1 FROM dbo.LICH_SU_DIEM_HANG h WITH (UPDLOCK, HOLDLOCK)
+                  WHERE h.MaHD = i.MaHD AND h.LoaiSuKien = 'PAYMENT'
+              );
+
+            INSERT dbo.LICH_SU_DIEM_HANG (MaHV, MaHD, LoaiSuKien, DiemThayDoi, TienThayDoi)
+            SELECT i.MaHV, i.MaHD, 'REFUND',
+                   -CONVERT(INT, FLOOR(d.SoTienThucTra / 100000.0)), d.SoTienThucTra
+            FROM inserted i
+            JOIN deleted d ON d.MaHD = i.MaHD
+            WHERE d.TrangThai = N'Đã thanh toán'
+              AND i.TrangThai = N'Đã hoàn tiền'
+              AND NOT EXISTS (
+                  SELECT 1 FROM dbo.LICH_SU_DIEM_HANG h WITH (UPDLOCK, HOLDLOCK)
+                  WHERE h.MaHD = i.MaHD AND h.LoaiSuKien = 'REFUND'
+              );
+        END;
+
+        IF OBJECT_ID(N'dbo.HANG_HOI_VIEN', N'U') IS NOT NULL
+        BEGIN
+            DECLARE @LucTinh DATETIME2(0) = SYSDATETIME();
+            DECLARE @Moc12Thang DATETIME2(0) = DATEADD(MONTH, -12, @LucTinh);
+
+            DECLARE @ThangDau DATE = DATEADD(DAY, 1, EOMONTH(@Moc12Thang));
+            DECLARE @ThangNay DATE = DATEFROMPARTS(YEAR(@LucTinh), MONTH(@LucTinh), 1);
+
+            -- Cộng các tháng trọn vẹn từ bảng tháng và hai phần tháng ở biên từ hóa đơn.
+            ;WITH HoiVienAnhHuong AS (
+                SELECT DISTINCT MaHV FROM @ChiTieuDelta
+            ), ChiTieu12Thang AS (
+                SELECT a.MaHV, COALESCE(SUM(x.SoTien), 0) AS TongChiTieu
+                FROM HoiVienAnhHuong a
+                OUTER APPLY (
+                    SELECT ct.TongChiTieuThang AS SoTien
+                    FROM dbo.CHI_TIEU_THANG_HOI_VIEN ct
+                    WHERE ct.MaHV = a.MaHV
+                      AND ct.NamThang >= CONVERT(CHAR(6), @ThangDau, 112)
+                      AND ct.NamThang < CONVERT(CHAR(6), @ThangNay, 112)
+                    UNION ALL
+                    SELECT hd.SoTienThucTra
+                    FROM dbo.HOA_DON hd
+                    WHERE hd.MaHV = a.MaHV AND hd.TrangThai = N'Đã thanh toán'
+                      AND ((hd.NgayLap >= @Moc12Thang AND hd.NgayLap < @ThangDau)
+                        OR (hd.NgayLap >= @ThangNay AND hd.NgayLap <= @LucTinh))
+                ) x
+                GROUP BY a.MaHV
+            )
+            UPDATE hv
+            SET hv.ChiTieu12ThangHienTai = c.TongChiTieu,
+                hv.MaHang = hang.MaHang
+            FROM dbo.HOI_VIEN hv
+            JOIN ChiTieu12Thang c ON c.MaHV = hv.MaHV
+            CROSS APPLY (
+                SELECT TOP (1) h.MaHang
+                FROM dbo.HANG_HOI_VIEN h
+                WHERE h.NguongChiTieu <= c.TongChiTieu
+                ORDER BY h.NguongChiTieu DESC
+            ) hang
+            WHERE hv.ChiTieu12ThangHienTai <> c.TongChiTieu
+               OR hv.MaHang <> hang.MaHang;
+        END;
+    END;
+END;
+GO
