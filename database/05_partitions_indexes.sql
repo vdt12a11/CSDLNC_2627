@@ -157,8 +157,120 @@ GO
 
 -- ============================================================================
 -- [SLICE 4 - TAI] PARTITION HOA_DON & CHI MUC HOA_DON, CT_HOA_DON
--- (Placeholder cho Tai bo sung - KB08, KB10)
 -- ============================================================================
+
+-- Giữ khóa chính NONCLUSTERED trên PRIMARY để FK từ CT_HOA_DON
+-- tiếp tục tham chiếu MaHD mà không cần sửa lược đồ chi tiết.
+IF NOT EXISTS (
+    SELECT 1 FROM sys.partition_functions WHERE name = N'pf_HoaDon_Quarter'
+)
+    EXEC(N'CREATE PARTITION FUNCTION pf_HoaDon_Quarter (DATETIME2(0))
+        AS RANGE RIGHT FOR VALUES
+        (''20250101'', ''20250401'', ''20250701'', ''20251001'',
+         ''20260101'', ''20260401'', ''20260701'', ''20261001'', ''20270101'')');
+GO
+
+IF NOT EXISTS (
+    SELECT 1 FROM sys.partition_schemes WHERE name = N'ps_HoaDon_Quarter'
+)
+BEGIN
+    IF CONVERT(INT, SERVERPROPERTY('EngineEdition')) = 5
+        EXEC(N'CREATE PARTITION SCHEME ps_HoaDon_Quarter
+            AS PARTITION pf_HoaDon_Quarter ALL TO ([PRIMARY])');
+    ELSE
+    BEGIN
+        DECLARE @DataPath NVARCHAR(4000) =
+            CONVERT(NVARCHAR(4000), SERVERPROPERTY('InstanceDefaultDataPath'));
+        IF NULLIF(@DataPath, N'') IS NULL
+            THROW 52120, N'Không xác định được thư mục dữ liệu SQL Server.', 1;
+        IF RIGHT(@DataPath, 1) NOT IN (N'/', N'\')
+            SET @DataPath += CASE WHEN CHARINDEX(N'\', @DataPath) > 0 THEN N'\' ELSE N'/' END;
+
+        DECLARE @Quarter INT = 0;
+        DECLARE @Filegroup SYSNAME;
+        DECLARE @FilePath NVARCHAR(4000);
+        DECLARE @Command NVARCHAR(MAX);
+        DECLARE @Destinations NVARCHAR(MAX) = N'[PRIMARY]';
+        WHILE @Quarter < 8
+        BEGIN
+            SET @Filegroup = CONCAT(N'FG_HoaDon_', 2025 + @Quarter / 4, N'Q', 1 + @Quarter % 4);
+            IF NOT EXISTS (SELECT 1 FROM sys.filegroups WHERE name = @Filegroup)
+            BEGIN
+                SET @Command = N'ALTER DATABASE ' + QUOTENAME(DB_NAME())
+                    + N' ADD FILEGROUP ' + QUOTENAME(@Filegroup);
+                EXEC sys.sp_executesql @Command;
+            END;
+
+            IF NOT EXISTS (
+                SELECT 1 FROM sys.database_files f
+                JOIN sys.filegroups g ON g.data_space_id = f.data_space_id
+                WHERE g.name = @Filegroup AND f.type = 0 AND f.state = 0
+            )
+            BEGIN
+                SET @FilePath = @DataPath + DB_NAME() + N'_' + @Filegroup + N'.ndf';
+                SET @Command = N'ALTER DATABASE ' + QUOTENAME(DB_NAME())
+                    + N' ADD FILE (NAME = ' + QUOTENAME(@Filegroup)
+                    + N', FILENAME = N''' + REPLACE(@FilePath, N'''', N'''''')
+                    + N''', SIZE = 8MB, FILEGROWTH = 8MB) TO FILEGROUP ' + QUOTENAME(@Filegroup);
+                EXEC sys.sp_executesql @Command;
+            END;
+            SET @Destinations += N', ' + QUOTENAME(@Filegroup);
+            SET @Quarter += 1;
+        END;
+
+        SET @Command = N'CREATE PARTITION SCHEME ps_HoaDon_Quarter
+            AS PARTITION pf_HoaDon_Quarter TO (' + @Destinations + N', [PRIMARY])';
+        EXEC sys.sp_executesql @Command;
+    END;
+END;
+GO
+
+IF NOT EXISTS (
+    SELECT 1
+    FROM sys.indexes
+    WHERE object_id = OBJECT_ID(N'dbo.HOA_DON')
+      AND name = N'CX_HOA_DON_NgayLap_MaHD'
+)
+    CREATE CLUSTERED INDEX CX_HOA_DON_NgayLap_MaHD
+        ON dbo.HOA_DON (NgayLap, MaHD)
+        ON ps_HoaDon_Quarter(NgayLap);
+GO
+
+-- Ho tro trigger tinh ChiTieu12ThangHienTai khi thanh toan/hoan tien:
+-- loc theo hoi vien, trang thai va cac khoang NgayLap o bien 12 thang.
+IF NOT EXISTS (
+    SELECT 1
+    FROM sys.indexes
+    WHERE object_id = OBJECT_ID(N'dbo.HOA_DON')
+      AND name = N'IX_HOA_DON_MaHV_TrangThai_NgayLap'
+)
+    CREATE NONCLUSTERED INDEX IX_HOA_DON_MaHV_TrangThai_NgayLap
+        ON dbo.HOA_DON (MaHV, TrangThai, NgayLap)
+        INCLUDE (SoTienThucTra)
+        ON ps_HoaDon_Quarter(NgayLap);
+GO
+
+
+-- Kiểm chứng phân vùng hóa đơn, biên ngày, filegroup và số dòng trong SSMS.
+SELECT p.partition_number AS PhanVung,
+       CONVERT(DATE, lower_bound.value) AS TuNgay,
+       CONVERT(DATE, upper_bound.value) AS DenTruocNgay,
+       fg.name AS Filegroup,
+       p.rows AS SoHoaDon
+FROM sys.partitions p
+JOIN sys.indexes i ON i.object_id = p.object_id AND i.index_id = p.index_id
+JOIN sys.partition_schemes ps ON ps.data_space_id = i.data_space_id
+JOIN sys.destination_data_spaces ds ON ds.partition_scheme_id = ps.data_space_id
+    AND ds.destination_id = p.partition_number
+JOIN sys.filegroups fg ON fg.data_space_id = ds.data_space_id
+LEFT JOIN sys.partition_range_values lower_bound ON lower_bound.function_id = ps.function_id
+    AND lower_bound.boundary_id = p.partition_number - 1
+LEFT JOIN sys.partition_range_values upper_bound ON upper_bound.function_id = ps.function_id
+    AND upper_bound.boundary_id = p.partition_number
+WHERE p.object_id = OBJECT_ID(N'dbo.HOA_DON')
+    AND i.name = N'CX_HOA_DON_NgayLap_MaHD'
+ORDER BY p.partition_number;
+GO
 
 
 -- ============================================================================
