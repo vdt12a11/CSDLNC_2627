@@ -28,3 +28,24 @@ Lead Nguyễn Đình Hiếu (24120310). Phối hợp và review Lê Duy Tài (24
 NSBR04 từ chối điều chuyển vắt qua lịch còn đặt với mã 51504. Ca VĐ4: GOLD 11 triệu hạ SILVER 9 triệu, chạy lại giữ nguyên; điểm Loyalty 110 không đổi.
 
 Một lần đo trên mẫu nhỏ ghi nhận 52 và 3 Logical Reads; elapsed SELECT 716 và 98 ms. Kết quả không đại diện cho mọi kích thước dữ liệu. Tập 100.000 buổi cần đánh giá và bổ sung số liệu thực tế sau khi nạp xong.
+
+## Kết quả benchmark ngày 24/12/2026
+
+- Tổng số lịch hẹn: 100.023.
+- Số bản ghi nạp thêm: 100.000.
+- Thời gian nạp dữ liệu: 87.087 giây.
+- Kiểm tra tính toàn vẹn dữ liệu: PASS.
+- Số buổi PT hoàn thành trong tháng 6/2026: 24.022.
+- Tổng hoa hồng tháng 6/2026: 2.250.060.000 VNĐ.
+
+| Chỉ số | Range-Join | Snapshot | Mức giảm |
+|---|---:|---:|---:|
+| CPU Time (ms) | 282 | 94 | 66.67% |
+| Elapsed Time (ms) | 1034 | 289 | 72.05% |
+| Logical Reads | 1716 | 1705 | 0.64% |
+| Số bảng nghiệp vụ truy cập | 3 | 1 | 66.67% |
+
+Snapshot nhanh hơn khoảng 3.58 lần trong lần đo này.
+Thời gian thực thi toàn bộ stored procedure: 307 ms.
+Kết quả đo trên môi trường Lab, không phải tải thực tế production.
+

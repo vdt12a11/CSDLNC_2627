@@ -1,6 +1,9 @@
 ﻿-- HIEU-03 | Sinh riêng 100.000 buổi PT để đo trên FitLifeHub_Hieu03_Lab.
 -- Không dùng trên CSDL nhóm. Chạy sau Nap22Buoi.sql. Tắt Actual Execution Plan lúc nạp.
--- Không tắt trigger, không bật IsBulkSeeding. Nếu lỗi, toàn bộ lô mới được hoàn tác.
+-- Bản nhanh: giữ trigger hóa đơn và lịch sử. Dùng IsBulkSeeding của nhóm chỉ
+-- trong một INSERT lịch PT giả đã hoàn thành; đối chiếu theo tập trước/sau và cập nhật
+-- số buổi còn bằng đúng số lịch nạp. Không DISABLE TRIGGER, không NOCHECK khóa.
+-- Nếu lỗi, toàn bộ lô mới được hoàn tác. Chạy trong cửa sổ SSMS mới riêng Lab.
 -- Dữ liệu giả có mã H3B..., độc lập với H3_PT và 23 lịch mẫu đã lưu.
 USE [FitLifeHub_Hieu03_Lab];
 GO
@@ -34,6 +37,8 @@ BEGIN
         THROW 52005,N'Đã có một phần mã H3B. Kiểm tra trước khi tiếp tục.',1;
     SELECT N'Đã nạp trước đó' AS KetQua,COUNT_BIG(*) AS TongLich
     FROM dbo.LICH_HEN_PT;
+    SELECT COUNT_BIG(*) AS SoBuoiThang6,SUM(DonGiaHoaHongSnapshot) AS HoaHongThang6
+    FROM dbo.LICH_HEN_PT WHERE TrangThai=N'Đã hoàn thành' AND BatDau>='20260601' AND BatDau<'20260701';
     RETURN;
 END;
 
@@ -185,47 +190,137 @@ BEGIN TRY
     IF (SELECT COUNT_BIG(*) FROM #H3BLich)<>100000
         THROW 52007,N'Không đủ 100.000 lịch trong tập chuẩn.',1;
 
-    -- Nạp từng nhóm 10 HLV. Giữ tất cả trigger; dùng tiến độ Messages cho lô dài.
-    DECLARE @P int=1,@Nhom int=10,@DaNap int=0,@SoThem int,@SoChot int;
-    WHILE @P<=200
-    BEGIN
-        INSERT dbo.LICH_HEN_PT (MaHV,MaHLV,MaCN,MaDK,BatDau,KetThuc,TrangThai,NgayTao)
-        SELECT MaHV,MaHLV,MaCN,MaDK,BatDau,KetThuc,N'Đã đặt',DATEADD(DAY,-1,BatDau)
-        FROM #H3BLich WHERE P>=@P AND P<@P+@Nhom;
-        SET @SoThem=@@ROWCOUNT;
-        UPDATE h SET TrangThai=N'Đã hoàn thành',
-               MaCongTacSnapshot=s.MaCT,DonGiaHoaHongSnapshot=s.Gia,DiemDanhGia=s.Diem
-        FROM dbo.LICH_HEN_PT h
-        JOIN #H3BLich s ON s.MaHLV=h.MaHLV AND s.BatDau=h.BatDau
-        WHERE s.P>=@P AND s.P<@P+@Nhom AND h.TrangThai=N'Đã đặt';
-        SET @SoChot=@@ROWCOUNT;
-        IF @SoThem<>5000 OR @SoChot<>@SoThem
-            THROW 52008,N'Số lịch đặt hoặc chốt của lô không đúng.',1;
-        SET @DaNap+=@SoChot;
-        RAISERROR(N'Tiến độ nạp: %d / 100000 buổi.',10,1,@DaNap) WITH NOWAIT;
-        SET @P+=@Nhom;
-    END;
+    -- Kiểm chứng tập lịch chuẩn với dữ liệu gốc. Dùng HASH JOIN và RECOMPILE
+    -- để tránh quét lại nguyên bảng theo từng dòng khi tập mẫu có 100.000 dòng.
+    RAISERROR(N'Đã tạo danh mục, gói, hóa đơn và 100000 lịch chuẩn. Đang kiểm tra...',10,1) WITH NOWAIT;
+    DECLARE @SaiCT bigint,@SaiLuong bigint,@SaiDichVu bigint,@SaiGoi bigint,
+            @SaiOverlap bigint,@SaiLich bigint,@SaiConLai bigint,@SoThem int,@SoSua int;
 
-    -- Đối chiếu mỗi snapshot với tập mẫu và số buổi còn lại sau khi trigger trừ.
-    IF (SELECT COUNT_BIG(*) FROM dbo.LICH_HEN_PT WHERE MaHLV LIKE 'H3B[_]PT%' AND TrangThai=N'Đã hoàn thành')<>100000
-       OR EXISTS (
-        SELECT 1 FROM #H3BLich s
-        LEFT JOIN dbo.LICH_HEN_PT h ON h.MaHLV=s.MaHLV AND h.BatDau=s.BatDau
-        WHERE h.MaLich IS NULL OR h.TrangThai<>N'Đã hoàn thành'
-          OR h.MaHV<>s.MaHV OR h.MaDK<>s.MaDK OR h.MaCN<>s.MaCN OR h.KetThuc<>s.KetThuc
-          OR h.MaCongTacSnapshot IS NULL OR h.MaCongTacSnapshot<>s.MaCT
-          OR h.DonGiaHoaHongSnapshot IS NULL OR h.DonGiaHoaHongSnapshot<>s.Gia
-          OR h.DiemDanhGia IS NULL OR h.DiemDanhGia<>s.Diem
-       )
-       OR EXISTS (SELECT 1 FROM #H3BHV hv LEFT JOIN dbo.DANG_KY_GOI dk ON dk.MaDK=hv.MaDK
-                  WHERE dk.MaDK IS NULL OR dk.SoBuoiPTConLai IS NULL OR dk.SoBuoiPTConLai<>5)
+    SELECT @SaiCT=COUNT_BIG(*) FROM (
+        SELECT s.P,s.Slot
+        FROM #H3BLich s
+        LEFT JOIN dbo.LICH_SU_CONG_TAC c ON c.MaNV=s.MaHLV AND c.ChucVu=N'HLV'
+             AND c.TuLuc<=s.BatDau AND (c.DenLuc IS NULL OR s.KetThuc<=c.DenLuc)
+        GROUP BY s.P,s.Slot
+        HAVING COUNT_BIG(c.MaCongTac)<>1
+            OR MAX(CASE WHEN c.MaCongTac=s.MaCT AND c.MaCN=s.MaCN THEN 1 ELSE 0 END)<>1
+    ) q OPTION (HASH JOIN, RECOMPILE);
+
+    SELECT @SaiLuong=COUNT_BIG(*) FROM (
+        SELECT s.P,s.Slot
+        FROM #H3BLich s
+        LEFT JOIN dbo.LICH_SU_LUONG l ON l.MaNV=s.MaHLV
+             AND l.TuLuc<=s.BatDau AND (l.DenLuc IS NULL OR s.BatDau<l.DenLuc)
+        GROUP BY s.P,s.Slot
+        HAVING COUNT_BIG(l.MaLuong)<>1
+            OR MAX(CASE WHEN l.DonGiaHoaHongPT=s.Gia THEN 1 ELSE 0 END)<>1
+    ) q OPTION (HASH JOIN, RECOMPILE);
+
+    SELECT @SaiDichVu=COUNT_BIG(*) FROM (
+        SELECT s.P,s.Slot
+        FROM #H3BLich s
+        LEFT JOIN dbo.CHI_NHANH cn ON cn.MaCN=s.MaCN AND cn.TrangThai=N'Hoạt động'
+          AND CONVERT(date,s.BatDau)=CONVERT(date,s.KetThuc)
+          AND CONVERT(time(0),s.BatDau)>=cn.GioMoCua
+          AND CONVERT(time(0),s.KetThuc)<=cn.GioDongCua
+        LEFT JOIN dbo.DICH_VU_CHI_NHANH v ON v.MaCN=cn.MaCN AND v.MaLoaiDV='H3B_DV'
+          AND v.TuLuc<=s.BatDau AND (v.DenLuc IS NULL OR s.KetThuc<=v.DenLuc)
+        GROUP BY s.P,s.Slot
+        HAVING COUNT_BIG(v.MaCungCap)<>1
+    ) q OPTION (HASH JOIN, RECOMPILE);
+
+    SELECT @SaiGoi=COUNT_BIG(*) FROM #H3BLich s
+    LEFT JOIN dbo.DANG_KY_GOI dk ON dk.MaDK=s.MaDK AND dk.MaHV=s.MaHV
+    LEFT JOIN dbo.GOI_DICH_VU g ON g.MaGoi=dk.MaGoi AND g.MaLoaiDV=dk.MaLoaiDV
+    LEFT JOIN dbo.HOA_DON hd ON hd.MaHD=dk.MaHD AND hd.MaHV=s.MaHV
+    WHERE dk.MaDK IS NULL OR dk.TrangThai<>N'Hoạt động'
+       OR dk.SoBuoiPTConLai IS NULL OR dk.SoBuoiPTConLai<>25
+       OR g.MaGoi IS NULL OR g.MaLoaiDV<>'H3B_DV' OR g.SoBuoiPT<>25
+       OR CONVERT(date,s.BatDau)<dk.NgayBatDau OR CONVERT(date,s.KetThuc)>dk.NgayKetThuc
+       OR hd.MaHD IS NULL OR hd.TrangThai<>N'Đã thanh toán'
+       OR s.KetThuc>SYSDATETIME() OR s.Diem NOT BETWEEN 1 AND 5
+    OPTION (HASH JOIN, RECOMPILE);
+
+    -- Theo mỗi HLV và hội viên: khoảng trước kết thúc không muộn hơn khoảng sau bắt đầu.
+    SELECT @SaiOverlap=COUNT_BIG(*) FROM (
+        SELECT BatDau,
+            MAX(KetThuc) OVER(PARTITION BY MaHLV ORDER BY BatDau ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS CuoiHLV,
+            MAX(KetThuc) OVER(PARTITION BY MaHV ORDER BY BatDau ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS CuoiHV
+        FROM #H3BLich
+    ) q WHERE CuoiHLV>BatDau OR CuoiHV>BatDau;
+
+    IF @SaiCT<>0 OR @SaiLuong<>0 OR @SaiDichVu<>0 OR @SaiGoi<>0 OR @SaiOverlap<>0
+       OR EXISTS (SELECT 1 FROM #H3BLich GROUP BY MaDK HAVING COUNT_BIG(*)<>20)
+        THROW 52008,N'Tập lịch chuẩn vi phạm điều kiện công tác, lương, dịch vụ, gói hoặc trùng lịch.',1;
+
+    -- Các mã H3B là hồ sơ mới, chưa có lịch ngoài tập này. Sử dụng đường nạp giả
+    -- đã có trong trigger của nhóm. Chỉ bật context cho lệnh INSERT này.
+    EXEC sys.sp_set_session_context @key=N'IsBulkSeeding',@value=1;
+
+    INSERT dbo.LICH_HEN_PT (MaHV,MaHLV,MaCN,MaDK,BatDau,KetThuc,TrangThai,NgayTao,
+                           MaCongTacSnapshot,DonGiaHoaHongSnapshot,DiemDanhGia)
+    SELECT MaHV,MaHLV,MaCN,MaDK,BatDau,KetThuc,N'Đã hoàn thành',DATEADD(DAY,-1,BatDau),
+           MaCT,Gia,Diem FROM #H3BLich;
+    SET @SoThem=@@ROWCOUNT;
+
+    EXEC sys.sp_set_session_context @key=N'IsBulkSeeding',@value=NULL;
+    IF @SoThem<>100000 THROW 52009,N'Không nạp được đúng 100.000 lịch.',1;
+    RAISERROR(N'Đã nạp 100000 buổi. Đang trừ số buổi còn lại và kiểm tra kết quả...',10,1) WITH NOWAIT;
+
+    -- Bù chính xác thao tác RB24 mà trigger INSERT bỏ qua khi nạp giả.
+    ;WITH Dem AS (SELECT MaDK,COUNT(*) AS SoBuoi FROM #H3BLich GROUP BY MaDK)
+    UPDATE dk SET SoBuoiPTConLai=dk.SoBuoiPTConLai-c.SoBuoi
+    FROM dbo.DANG_KY_GOI dk JOIN Dem c ON c.MaDK=dk.MaDK
+    OPTION (HASH JOIN, RECOMPILE);
+    SET @SoSua=@@ROWCOUNT;
+    IF @SoSua<>5000 THROW 52010,N'Không cập nhật đúng 5.000 đăng ký PT.',1;
+
+    -- Quét dữ liệu mới một lần vào bảng tạm có khóa ghép. Nếu có bản ghi trùng
+    -- (MaHLV, BatDau), PRIMARY KEY của bảng tạm sẽ báo lỗi.
+    CREATE TABLE #H3BThuc (
+        MaHLV varchar(20) COLLATE DATABASE_DEFAULT NOT NULL,
+        BatDau datetime2(0) NOT NULL,
+        MaHV varchar(20) COLLATE DATABASE_DEFAULT NOT NULL,
+        MaDK varchar(20) COLLATE DATABASE_DEFAULT NOT NULL,
+        MaCN varchar(20) COLLATE DATABASE_DEFAULT NOT NULL,
+        KetThuc datetime2(0) NOT NULL,
+        TrangThai nvarchar(20) COLLATE DATABASE_DEFAULT NOT NULL,
+        MaCT varchar(20) COLLATE DATABASE_DEFAULT NULL,
+        Gia decimal(18,2) NULL,
+        Diem tinyint NULL,
+        PRIMARY KEY (MaHLV,BatDau)
+    );
+    INSERT #H3BThuc
+    SELECT MaHLV,BatDau,MaHV,MaDK,MaCN,KetThuc,TrangThai,
+           MaCongTacSnapshot,DonGiaHoaHongSnapshot,DiemDanhGia
+    FROM dbo.LICH_HEN_PT WHERE MaHLV LIKE 'H3B[_]PT%';
+
+    SELECT @SaiLich=COUNT_BIG(*)
+    FROM #H3BLich s FULL OUTER JOIN #H3BThuc h ON h.MaHLV=s.MaHLV AND h.BatDau=s.BatDau
+    WHERE s.MaHLV IS NULL OR h.MaHLV IS NULL OR h.TrangThai<>N'Đã hoàn thành'
+       OR h.MaHV<>s.MaHV OR h.MaDK<>s.MaDK OR h.MaCN<>s.MaCN OR h.KetThuc<>s.KetThuc
+       OR h.MaCT IS NULL OR h.MaCT<>s.MaCT OR h.Gia IS NULL OR h.Gia<>s.Gia
+       OR h.Diem IS NULL OR h.Diem<>s.Diem
+    OPTION (HASH JOIN, RECOMPILE);
+
+    SELECT @SaiConLai=COUNT_BIG(*)
+    FROM #H3BHV hv LEFT JOIN dbo.DANG_KY_GOI dk ON dk.MaDK=hv.MaDK
+    WHERE dk.MaDK IS NULL OR dk.SoBuoiPTConLai IS NULL OR dk.SoBuoiPTConLai<>5
+    OPTION (HASH JOIN, RECOMPILE);
+
+    IF @SaiLich<>0 OR @SaiConLai<>0 OR (SELECT COUNT_BIG(*) FROM #H3BThuc)<>100000
        OR (SELECT COUNT_BIG(*) FROM dbo.LICH_HEN_PT)<>@MauTruoc+100000
-        THROW 52009,N'Dữ liệu không khớp tập mẫu hoặc số buổi còn lại sai.',1;
+        THROW 52011,N'Dữ liệu đã nạp không khớp tập chuẩn hoặc số buổi còn lại sai.',1;
+
+    SELECT @SaiCT AS SaiCongTac,@SaiLuong AS SaiLuong,@SaiDichVu AS SaiDichVu,
+           @SaiGoi AS SaiGoi,@SaiOverlap AS SaiTrungLich,@SaiLich AS SaiSnapshot,
+           @SaiConLai AS SaiSoBuoiConLai;
 
     COMMIT TRANSACTION;
 END TRY
 BEGIN CATCH
     IF XACT_STATE()<>0 ROLLBACK TRANSACTION;
+    EXEC sys.sp_set_session_context @key=N'IsBulkSeeding',@value=NULL;
     THROW;
 END CATCH;
 
