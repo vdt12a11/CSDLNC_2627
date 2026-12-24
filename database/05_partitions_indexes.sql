@@ -185,3 +185,43 @@ WHERE i.object_id IN (OBJECT_ID(N'dbo.CHECK_IN'), OBJECT_ID(N'dbo.DANG_KY_GOI'))
   AND (i.name LIKE N'IX_%' OR i.name LIKE N'CIX_%')
 ORDER BY TenBang, TenIndex;
 GO
+
+
+-- BEGIN HIEU-03 / 05
+GO
+USE [FitLifeHub_Physical_New];
+GO
+
+-- HIEU-03 | Ghép phần này vào 05 của nhóm. Chạy trên CSDL vật lý đã chọn.
+-- Giữ các UQ do 02 định nghĩa. Rà soát trùng khóa và chi phí ghi trước khi hợp nhất.
+SET ANSI_NULLS ON;
+SET ANSI_PADDING ON;
+SET ANSI_WARNINGS ON;
+SET QUOTED_IDENTIFIER ON;
+SET ARITHABORT ON;
+SET CONCAT_NULL_YIELDS_NULL ON;
+SET NUMERIC_ROUNDABORT OFF;
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID('dbo.LICH_SU_CONG_TAC')
+               AND name=N'UX_H3_CongTac_NV_TuLuc')
+    CREATE UNIQUE NONCLUSTERED INDEX UX_H3_CongTac_NV_TuLuc
+    ON dbo.LICH_SU_CONG_TAC (MaNV,TuLuc) INCLUDE (DenLuc,MaCN,ChucVu);
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID('dbo.LICH_SU_LUONG')
+               AND name=N'UX_H3_Luong_NV_TuLuc')
+    CREATE UNIQUE NONCLUSTERED INDEX UX_H3_Luong_NV_TuLuc
+    ON dbo.LICH_SU_LUONG (MaNV,TuLuc) INCLUDE (DenLuc,LuongCoBan,DonGiaHoaHongPT);
+GO
+-- Tùy chọn, KHÔNG thực thi. Chỉ thử riêng sau khi Tài và Tuấn rà soát index hiện có,
+-- partition của HOA_DON và kết quả đo. Xóa /* và */ nếu quyết định chạy đoạn này.
+/*
+CREATE INDEX IX_H3_HD_HetHan ON dbo.HOA_DON (NgayLap,MaHV) WHERE TrangThai=N'Đã thanh toán';
+CREATE INDEX IX_H3_HD_HaiBien ON dbo.HOA_DON (MaHV,NgayLap)
+    INCLUDE (SoTienThucTra) WHERE TrangThai=N'Đã thanh toán';
+CREATE INDEX IX_H3_Lich_HLV_KetThuc ON dbo.LICH_HEN_PT (MaHLV,KetThuc)
+    INCLUDE (MaCN,BatDau,TrangThai,MaCongTacSnapshot);
+CREATE INDEX IX_H3_Lich_HoanThanh ON dbo.LICH_HEN_PT (BatDau,MaCN,MaHLV)
+    INCLUDE (DonGiaHoaHongSnapshot,DiemDanhGia) WHERE TrangThai=N'Đã hoàn thành';
+*/
+
+-- END HIEU-03 / 05
