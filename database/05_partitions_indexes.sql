@@ -236,6 +236,15 @@ IF NOT EXISTS (
         ON ps_HoaDon_Quarter(NgayLap);
 GO
 
+-- Rà soát Wish-list cho KB08 và KB10:
+-- Gộp đề xuất IX_HOA_DON_HV_NgayLap vào chỉ mục bên dưới. TrangThai là
+-- điều kiện bằng, NgayLap là điều kiện khoảng và SoTienThucTra đã được phủ.
+-- KB10 đọc doanh thu ngày qua PK (Ngay, MaCN) của bảng tổng hợp.
+-- Chưa thêm chỉ mục (MaCN, NgayLap) trên HOA_DON hoặc (MaCN, Ngay)
+-- trên bảng tổng hợp khi chưa có phép đo cho truy vấn theo một chi nhánh.
+-- CT_HOA_DON đã tra được dòng chi tiết theo khóa (MaHD, MaCTHD).
+-- KB10 hiện không có báo cáo top sản phẩm. Chỉ mục lọc MaGoi là ứng viên
+-- cho top gói, cần so sánh actual plan và logical reads trước khi bổ sung.
 -- Ho tro trigger tinh ChiTieu12ThangHienTai khi thanh toan/hoan tien:
 -- loc theo hoi vien, trang thai va cac khoang NgayLap o bien 12 thang.
 IF NOT EXISTS (
