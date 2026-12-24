@@ -19,9 +19,300 @@ SET QUOTED_IDENTIFIER ON;
 GO
 
 -- ============================================================================
--- [SLICE 1 - TUNG: CHECK-IN < 50ms (VD1) & BAO CAO LAP DAY (VD3/KB09)]
--- (Placeholder cho TUNG-03)
+-- [SLICE 1 - TUNG: CHECK-IN < 50ms (VD1), LICH SU (KB02) & BAO CAO LAP DAY (VD3/KB09)]
+-- (TUNG-03)
+-- Danh sach Stored Procedures:
+--   1.1. usp_CheckIn_QuetThe   : Xac thuc nhanh HOI_VIEN -> LUOT_CHECK_IN_DANG_MO -> DANG_KY_GOI
+--                                (dung Filtered Covering Index IX_DANG_KY_GOI_HV_Active) roi INSERT
+--                                CHECK_IN (Trigger tu dong bo LUOT_CHECK_IN_DANG_MO). < 50ms.
+--   1.2. usp_CheckOut          : Tim luot dang mo tu LUOT_CHECK_IN_DANG_MO (PK Seek), lay
+--                                ThoiGianVao de UPDATE CHECK_IN dat Partition Elimination. < 15ms.
+--   1.3. usp_TraCuuCheckIn     : Tra cuu lich su vao/ra 1 HV (KB02) hoac danh sach dang tap.
+--   1.4. usp_BaoCaoTiLeLapDay  : Doc thang bang rut trich THONG_KE_LAP_DAY_KHUNG_GIO (KB09). < 30ms.
 -- ============================================================================
+
+-- ----------------------------------------------------------------------------
+-- 1.1. dbo.usp_CheckIn_QuetThe (Giai quyet Van de 1 - Quet QR < 50ms)
+-- ----------------------------------------------------------------------------
+CREATE OR ALTER PROCEDURE dbo.usp_CheckIn_QuetThe
+    @MaHV           VARCHAR(20),
+    @MaCN           VARCHAR(20),
+    @MaCua          VARCHAR(20),
+    @ThoiGianVao    DATETIME2(0) = NULL,
+    @MaCheckInMoi   BIGINT = NULL OUTPUT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    IF @MaHV IS NULL OR @MaCN IS NULL OR @MaCua IS NULL
+        THROW 51100, N'[VD1] Thieu tham so bat buoc (MaHV, MaCN, MaCua).', 1;
+
+    DECLARE @Now        DATETIME2(0) = COALESCE(@ThoiGianVao, SYSDATETIME());
+    DECLARE @NgayVao    DATE         = CAST(@Now AS DATE);
+    DECLARE @HV_Status  NVARCHAR(20);
+    DECLARE @Cua_Status NVARCHAR(30);
+    DECLARE @CN_Status  NVARCHAR(30);
+    DECLARE @GioMo      TIME(0);
+    DECLARE @GioDong    TIME(0);
+    DECLARE @GioVao     TIME(0)      = CAST(@Now AS TIME(0));
+
+    -- 1. Xac thuc nhanh hoi vien (Clustered PK Seek)
+    SELECT @HV_Status = hv.TrangThai
+    FROM dbo.HOI_VIEN hv
+    WHERE hv.MaHV = @MaHV;
+
+    IF @HV_Status IS NULL
+        THROW 51101, N'[RB07] Hoi vien khong ton tai trong he thong.', 1;
+
+    IF @HV_Status <> N'Hoạt động'
+        THROW 51102, N'[RB22] Hoi vien khong o trang thai Hoạt động, khong the Check-in.', 1;
+
+    -- 2. Kiem tra cua & chi nhanh hoat dong trong gio mo cua (bang nho < 50 dong)
+    SELECT @Cua_Status = c.TrangThai
+    FROM dbo.CUA_KIEM_SOAT c
+    WHERE c.MaCua = @MaCua AND c.MaCN = @MaCN;
+
+    IF @Cua_Status IS NULL
+        THROW 51103, N'[RB08] Cua kiem soat khong ton tai hoac khong thuoc chi nhanh nay.', 1;
+
+    IF @Cua_Status <> N'Hoạt động'
+        THROW 51104, N'[NSBR10] Cua kiem soat hien khong hoat dong.', 1;
+
+    SELECT @CN_Status = cn.TrangThai, @GioMo = cn.GioMoCua, @GioDong = cn.GioDongCua
+    FROM dbo.CHI_NHANH cn
+    WHERE cn.MaCN = @MaCN;
+
+    IF @CN_Status <> N'Hoạt động' OR @GioVao < @GioMo OR @GioVao > @GioDong
+        THROW 51105, N'[NSBR10] Chi nhanh khong hoat dong hoac ngoai gio mo cua.', 1;
+
+    -- 3. Kiem tra nhanh RB21 tren bang rut trich LUOT_CHECK_IN_DANG_MO (PK Seek ~240 dong)
+    IF EXISTS (SELECT 1 FROM dbo.LUOT_CHECK_IN_DANG_MO lm WHERE lm.MaHV = @MaHV)
+        THROW 51106, N'[RB21] Hoi vien da co luot Check-in dang mo (chua Check-out).', 1;
+
+    -- 4. Kiem tra goi hop le qua Filtered Covering Index IX_DANG_KY_GOI_HV_Active
+    --    (Hang so N'Hoạt động' + MaHV SARGable -> Index Seek, 0 JOIN qua HOA_DON)
+    IF NOT EXISTS (
+        SELECT 1
+        FROM dbo.DANG_KY_GOI dk
+        JOIN dbo.DICH_VU_CHI_NHANH dvcn
+            ON dvcn.MaCN = @MaCN
+           AND dvcn.MaLoaiDV = dk.MaLoaiDV
+        WHERE dk.MaHV = @MaHV
+          AND dk.TrangThai = N'Hoạt động'
+          AND dk.NgayBatDau <= @NgayVao
+          AND dk.NgayKetThuc >= @NgayVao
+          AND dvcn.TuLuc <= @Now
+          AND (dvcn.DenLuc IS NULL OR @Now < dvcn.DenLuc)
+          AND (
+              dk.SoBuoiPTConLai IS NULL
+              OR dk.SoBuoiPTConLai > 0
+              OR EXISTS (
+                  SELECT 1
+                  FROM dbo.LICH_HEN_PT lh
+                  WHERE lh.MaDK = dk.MaDK
+                    AND lh.TrangThai = N'Đã đặt'
+                    AND lh.BatDau >= CAST(@NgayVao AS DATETIME2(0))
+                    AND lh.BatDau <  DATEADD(DAY, 1, CAST(@NgayVao AS DATETIME2(0)))
+              )
+          )
+    )
+        THROW 51107, N'[RB22] Hoi vien khong co goi hop le hoac chi nhanh khong cung cap dich vu.', 1;
+
+    -- 5. Transaction cuc ngan: chi INSERT CHECK_IN (Trigger tu dong bo LUOT_CHECK_IN_DANG_MO)
+    DECLARE @TranCount INT = @@TRANCOUNT;
+    BEGIN TRY
+        IF @TranCount = 0
+            BEGIN TRAN;
+        ELSE
+            SAVE TRAN Save_CheckIn;
+
+        INSERT INTO dbo.CHECK_IN (MaHV, MaCN, MaCua, ThoiGianVao, ThoiGianRa)
+        VALUES (@MaHV, @MaCN, @MaCua, @Now, NULL);
+
+        SET @MaCheckInMoi = SCOPE_IDENTITY();
+
+        IF @TranCount = 0
+            COMMIT TRAN;
+    END TRY
+    BEGIN CATCH
+        IF @TranCount = 0 AND @@TRANCOUNT > 0
+            ROLLBACK TRAN;
+        ELSE IF @TranCount > 0 AND XACT_STATE() = 1
+            ROLLBACK TRAN Save_CheckIn;
+        THROW;
+    END CATCH;
+END;
+GO
+
+-- ----------------------------------------------------------------------------
+-- 1.2. dbo.usp_CheckOut (Dong luot Check-in dang mo & dat Partition Elimination)
+-- ----------------------------------------------------------------------------
+CREATE OR ALTER PROCEDURE dbo.usp_CheckOut
+    @MaHV           VARCHAR(20),
+    @ThoiGianRa     DATETIME2(0) = NULL,
+    @MaCheckInDaDong BIGINT = NULL OUTPUT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    IF @MaHV IS NULL
+        THROW 51110, N'[VD1] Thieu tham so bat buoc (@MaHV).', 1;
+
+    DECLARE @Now         DATETIME2(0) = COALESCE(@ThoiGianRa, SYSDATETIME());
+    DECLARE @MaCheckIn   BIGINT;
+    DECLARE @ThoiGianVao DATETIME2(0);
+
+    -- Lay MaCheckIn va Partition Key (ThoiGianVao) qua PK Seek tren LUOT_CHECK_IN_DANG_MO
+    SELECT @MaCheckIn = lm.MaCheckIn, @ThoiGianVao = lm.ThoiGianVao
+    FROM dbo.LUOT_CHECK_IN_DANG_MO lm
+    WHERE lm.MaHV = @MaHV;
+
+    IF @MaCheckIn IS NULL
+        THROW 51111, N'[RB21] Hoi vien khong co luot Check-in nao dang mo de Check-out.', 1;
+
+    IF @Now < @ThoiGianVao
+        THROW 51112, N'[CheckOut] Thoi gian ra khong duoc nho hon thoi gian vao.', 1;
+
+    DECLARE @TranCount INT = @@TRANCOUNT;
+    BEGIN TRY
+        IF @TranCount = 0
+            BEGIN TRAN;
+        ELSE
+            SAVE TRAN Save_CheckOut;
+
+        -- Co ThoiGianVao trong WHERE -> Partition Elimination vao dung 1 phan vung!
+        -- Trigger TRG_CHECK_IN_UpdateAndImmutable se tu xoa khoi LUOT_CHECK_IN_DANG_MO.
+        UPDATE dbo.CHECK_IN
+        SET ThoiGianRa = @Now
+        WHERE ThoiGianVao = @ThoiGianVao
+          AND MaCheckIn   = @MaCheckIn;
+
+        SET @MaCheckInDaDong = @MaCheckIn;
+
+        IF @TranCount = 0
+            COMMIT TRAN;
+    END TRY
+    BEGIN CATCH
+        IF @TranCount = 0 AND @@TRANCOUNT > 0
+            ROLLBACK TRAN;
+        ELSE IF @TranCount > 0 AND XACT_STATE() = 1
+            ROLLBACK TRAN Save_CheckOut;
+        THROW;
+    END CATCH;
+END;
+GO
+
+-- ----------------------------------------------------------------------------
+-- 1.3. dbo.usp_TraCuuCheckIn (KB02 - Lich su vao/ra 1 HV hoac danh sach dang mo)
+-- ----------------------------------------------------------------------------
+CREATE OR ALTER PROCEDURE dbo.usp_TraCuuCheckIn
+    @MaHV        VARCHAR(20)  = NULL,
+    @MaCN        VARCHAR(20)  = NULL,
+    @TuThoiGian  DATETIME2(0) = NULL,
+    @DenThoiGian DATETIME2(0) = NULL,
+    @TopN        INT          = 50
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF @TopN IS NULL OR @TopN < 1 OR @TopN > 500
+        SET @TopN = 50;
+
+    IF @MaHV IS NOT NULL
+    BEGIN
+        -- Dung IX_CHECK_IN_HV_ThoiGianVao (MaHV, ThoiGianVao DESC)
+        SELECT TOP (@TopN)
+            ci.MaCheckIn,
+            ci.MaHV,
+            hv.HoTen,
+            ci.MaCN,
+            cn.TenCN,
+            ci.MaCua,
+            c.TenCua,
+            ci.ThoiGianVao,
+            ci.ThoiGianRa,
+            DATEDIFF(MINUTE, ci.ThoiGianVao, COALESCE(ci.ThoiGianRa, SYSDATETIME())) AS ThoiLuongPhut
+        FROM dbo.CHECK_IN ci
+        JOIN dbo.HOI_VIEN hv      ON hv.MaHV  = ci.MaHV
+        JOIN dbo.CHI_NHANH cn     ON cn.MaCN  = ci.MaCN
+        JOIN dbo.CUA_KIEM_SOAT c  ON c.MaCua  = ci.MaCua
+        WHERE ci.MaHV = @MaHV
+          AND (@TuThoiGian  IS NULL OR ci.ThoiGianVao >= @TuThoiGian)
+          AND (@DenThoiGian IS NULL OR ci.ThoiGianVao <  @DenThoiGian)
+        ORDER BY ci.ThoiGianVao DESC;
+        RETURN;
+    END;
+
+    -- Mac dinh: Danh sach hoi vien dang tap hien tai (doc bang nong ~240 dong)
+    SELECT TOP (@TopN)
+        lm.MaCheckIn,
+        lm.MaHV,
+        hv.HoTen,
+        lm.MaCN,
+        cn.TenCN,
+        lm.MaCua,
+        c.TenCua,
+        lm.ThoiGianVao,
+        DATEDIFF(MINUTE, lm.ThoiGianVao, SYSDATETIME()) AS SoPhutDangTap
+    FROM dbo.LUOT_CHECK_IN_DANG_MO lm
+    JOIN dbo.HOI_VIEN hv      ON hv.MaHV  = lm.MaHV
+    JOIN dbo.CHI_NHANH cn     ON cn.MaCN  = lm.MaCN
+    JOIN dbo.CUA_KIEM_SOAT c  ON c.MaCua  = lm.MaCua
+    WHERE (@MaCN IS NULL OR lm.MaCN = @MaCN)
+    ORDER BY lm.ThoiGianVao DESC;
+END;
+GO
+
+-- ----------------------------------------------------------------------------
+-- 1.4. dbo.usp_BaoCaoTiLeLapDay (Giai quyet Van de 3 - KB09 < 30ms)
+-- Doc thang bang rut trich THONG_KE_LAP_DAY_KHUNG_GIO (PK: Ngay, KhungGio, MaCN)
+-- thay vi quet 570.000+ dong CHECK_IN.
+-- ----------------------------------------------------------------------------
+CREATE OR ALTER PROCEDURE dbo.usp_BaoCaoTiLeLapDay
+    @MaCN    VARCHAR(20) = NULL,
+    @TuNgay  DATE        = NULL,
+    @DenNgay DATE        = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF @DenNgay IS NULL SET @DenNgay = CAST(SYSDATETIME() AS DATE);
+    IF @TuNgay  IS NULL SET @TuNgay  = DATEADD(DAY, -6, @DenNgay);
+
+    IF @TuNgay > @DenNgay
+        THROW 51120, N'[KB09] @TuNgay khong duoc lon hon @DenNgay.', 1;
+
+    -- Result set 1: Chi tiet theo Ngay x KhungGio x Chi nhanh
+    SELECT
+        tk.Ngay,
+        tk.KhungGio,
+        tk.MaCN,
+        cn.TenCN,
+        tk.TongLuotVao,
+        tk.SoNguoiDongThoiMax,
+        tk.SucChuaSnapshot,
+        CAST(100.0 * tk.SoNguoiDongThoiMax / tk.SucChuaSnapshot AS DECIMAL(5, 2)) AS TyLeLapDayPct
+    FROM dbo.THONG_KE_LAP_DAY_KHUNG_GIO tk
+    JOIN dbo.CHI_NHANH cn ON cn.MaCN = tk.MaCN
+    WHERE tk.Ngay BETWEEN @TuNgay AND @DenNgay
+      AND (@MaCN IS NULL OR tk.MaCN = @MaCN)
+    ORDER BY tk.Ngay DESC, tk.KhungGio ASC, tk.MaCN ASC;
+
+    -- Result set 2: Tong hop trung binh theo KhungGio (0..23) phuc vu bieu do cao diem
+    SELECT
+        tk.KhungGio,
+        SUM(tk.TongLuotVao)                                                           AS TongLuotVao,
+        MAX(tk.SoNguoiDongThoiMax)                                                    AS DinhDongThoiMax,
+        CAST(AVG(100.0 * tk.SoNguoiDongThoiMax / tk.SucChuaSnapshot) AS DECIMAL(5,2)) AS TyLeLapDayTrungBinhPct
+    FROM dbo.THONG_KE_LAP_DAY_KHUNG_GIO tk
+    WHERE tk.Ngay BETWEEN @TuNgay AND @DenNgay
+      AND (@MaCN IS NULL OR tk.MaCN = @MaCN)
+    GROUP BY tk.KhungGio
+    ORDER BY tk.KhungGio ASC;
+END;
+GO
 
 
 -- ============================================================================
