@@ -1193,8 +1193,202 @@ GO
 
 -- ============================================================================
 -- [SLICE 3 - HIEU: DIEU CHUYEN NHAN SU, HOA HONG PT (VD5) & JOB 12 THANG (VD4)]
--- (Placeholder cho HIEU-03)
 -- ============================================================================
+
+CREATE OR ALTER PROCEDURE dbo.usp_DieuChuyenNhanSu
+    @MaNV varchar(20), @MaCNMoi varchar(20), @ChucVuMoi nvarchar(40),
+    @ThoiDiemHieuLuc datetime2(0), @LyDo nvarchar(255)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+    DECLARE @Ngoai int=@@TRANCOUNT, @Cu varchar(20), @CNCu varchar(20), @CVCu nvarchar(40),
+            @Tu datetime2(0), @Moi varchar(20)='DC'+LEFT(REPLACE(CONVERT(varchar(36),NEWID()),'-',''),18);
+    BEGIN TRY
+        IF @Ngoai=0 BEGIN TRANSACTION;
+        ELSE SAVE TRANSACTION H3DieuChuyen;
+
+        IF @ThoiDiemHieuLuc IS NULL OR @ChucVuMoi IS NULL OR @ChucVuMoi NOT IN
+           (N'HLV',N'Lễ tân',N'Quản lý chi nhánh',N'Nhân viên bán hàng')
+            THROW 51501,N'Thiếu thời điểm hoặc chức vụ không hợp lệ.',1;
+        IF NOT EXISTS (SELECT 1 FROM dbo.NHAN_VIEN WITH (UPDLOCK,HOLDLOCK)
+                       WHERE MaNV=@MaNV AND ThoiDiemNghiViec IS NULL AND ThoiDiemVaoLam<=@ThoiDiemHieuLuc)
+            THROW 51502,N'Không có hồ sơ nhân viên đang làm việc với thời hạn mở.',1;
+        IF NOT EXISTS (SELECT 1 FROM dbo.CHI_NHANH WITH (HOLDLOCK)
+                       WHERE MaCN=@MaCNMoi AND TrangThai=N'Hoạt động')
+            THROW 51503,N'Chi nhánh đích không hoạt động hoặc không tồn tại.',1;
+
+        SELECT @Cu=MaCongTac,@CNCu=MaCN,@CVCu=ChucVu,@Tu=TuLuc
+        FROM dbo.LICH_SU_CONG_TAC WITH (UPDLOCK,HOLDLOCK)
+        WHERE MaNV=@MaNV AND DenLuc IS NULL;
+        IF @@ROWCOUNT<>1 OR @ThoiDiemHieuLuc<=@Tu
+            THROW 51505,N'Cần đúng một khoảng mở và mốc điều chuyển phải sau TuLuc.',1;
+        IF @CNCu=@MaCNMoi AND @CVCu=@ChucVuMoi
+            THROW 51506,N'Chi nhánh và chức vụ đều không thay đổi.',1;
+
+        -- Kiểm tra cả công tác hiện tại và khoảng mở nếu nhân viên đã có lịch chuyển.
+        IF IS_ROLEMEMBER(N'Role_QuanLyCN') = 1
+        BEGIN
+            DECLARE @HienTai datetime2(0) = SYSDATETIME();
+            IF NOT EXISTS (
+                SELECT 1 FROM dbo.v_NS_NguoiDungHienTai AS q
+                JOIN dbo.LICH_SU_CONG_TAC AS c ON c.MaCN = q.MaCN
+                WHERE q.VaiTro = N'Quản lý chi nhánh' AND q.MaCN = @CNCu
+                  AND c.MaNV = @MaNV AND c.TuLuc <= @HienTai
+                  AND (c.DenLuc IS NULL OR @HienTai < c.DenLuc)
+            )
+                THROW 51509, N'Nhân viên không thuộc chi nhánh đang quản lý.', 1;
+        END;
+
+        -- Buổi kết thúc đúng T vẫn thuộc khoảng cũ. Buổi vắt qua T không còn được phủ trọn.
+        IF EXISTS (
+            SELECT 1 FROM dbo.LICH_HEN_PT h WITH (UPDLOCK,HOLDLOCK)
+            WHERE h.MaHLV=@MaNV AND h.TrangThai<>N'Hủy' AND h.KetThuc>@ThoiDiemHieuLuc
+              AND (h.BatDau<@ThoiDiemHieuLuc OR @ChucVuMoi<>N'HLV' OR h.MaCN<>@MaCNMoi
+                   OR h.TrangThai=N'Đã hoàn thành')
+        ) THROW 51504,N'[NSBR04] Có lịch PT bị ảnh hưởng. Giữ nguyên lịch sử và xử lý lịch trước.',1;
+
+        -- Bảo vệ cả chứng từ đã gắn mã công tác nếu nhập mốc lùi về trước.
+        IF EXISTS (SELECT 1 FROM dbo.HOA_DON WITH (HOLDLOCK)
+                   WHERE MaCongTacLap=@Cu AND NgayLap>=@ThoiDiemHieuLuc)
+            THROW 51507,N'Điều chuyển sẽ làm sai căn cứ công tác của hóa đơn đã lập.',1;
+
+        UPDATE dbo.LICH_SU_CONG_TAC SET DenLuc=@ThoiDiemHieuLuc
+        WHERE MaCongTac=@Cu AND DenLuc IS NULL;
+        IF @@ROWCOUNT<>1 THROW 51508,N'Không đóng được đúng một khoảng công tác.',1;
+
+        INSERT dbo.LICH_SU_CONG_TAC (MaCongTac,MaNV,MaCN,ChucVu,TuLuc,DenLuc,LyDo)
+        VALUES (@Moi,@MaNV,@MaCNMoi,@ChucVuMoi,@ThoiDiemHieuLuc,NULL,@LyDo);
+
+        -- Trigger 03 cũng đồng bộ theo thời điểm hiện tại. Không đổi chức vụ trước hạn.
+        DECLARE @Luc datetime2(0)=SYSDATETIME();
+        UPDATE n SET ChucVu=c.ChucVu
+        FROM dbo.NHAN_VIEN n JOIN dbo.LICH_SU_CONG_TAC c ON c.MaNV=n.MaNV
+        WHERE n.MaNV=@MaNV AND c.TuLuc<=@Luc AND (c.DenLuc IS NULL OR @Luc<c.DenLuc)
+          AND n.ChucVu<>c.ChucVu;
+        EXEC dbo.usp_NS_KiemTraBaoPhu @MaNV=@MaNV;
+        IF @Ngoai=0 COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF @Ngoai=0 AND XACT_STATE()<>0 ROLLBACK TRANSACTION;
+        ELSE IF @Ngoai>0 AND XACT_STATE()=1 ROLLBACK TRANSACTION H3DieuChuyen;
+        THROW;
+    END CATCH;
+END;
+GO
+
+CREATE OR ALTER PROCEDURE dbo.usp_TinhHoaHongVaHieuSuatPT
+    @Thang int, @Nam int, @MaCN varchar(20)=NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF @Thang IS NULL OR @Nam IS NULL OR @Thang NOT BETWEEN 1 AND 12
+       OR @Nam NOT BETWEEN 1 AND 9999 OR (@Nam=9999 AND @Thang=12)
+        THROW 51510,N'Tháng hoặc năm ngoài phạm vi lập báo cáo.',1;
+    IF IS_ROLEMEMBER(N'Role_QuanLyCN') = 1
+    BEGIN
+        DECLARE @MaCNQuanLy varchar(20);
+        SELECT @MaCNQuanLy = MaCN FROM dbo.v_NS_NguoiDungHienTai
+        WHERE VaiTro = N'Quản lý chi nhánh';
+        IF @MaCNQuanLy IS NULL OR (@MaCN IS NOT NULL AND @MaCN <> @MaCNQuanLy)
+            THROW 51511, N'Chỉ được xem hoa hồng tại chi nhánh đang quản lý.', 1;
+        SET @MaCN = @MaCNQuanLy;
+    END;
+
+    DECLARE @Dau datetime2(0)=DATEFROMPARTS(@Nam,@Thang,1);
+    DECLARE @Sau datetime2(0)=DATEADD(MONTH,1,@Dau);
+    SELECT h.MaHLV,h.MaCN,COUNT_BIG(*) AS SoBuoi,
+           SUM(h.DonGiaHoaHongSnapshot) AS HoaHong,
+           COUNT_BIG(h.DiemDanhGia) AS SoDanhGia,
+           AVG(CONVERT(decimal(9,2),h.DiemDanhGia)) AS DiemTB
+    FROM dbo.LICH_HEN_PT h
+    WHERE h.TrangThai=N'Đã hoàn thành' AND h.BatDau>=@Dau AND h.BatDau<@Sau
+      AND (@MaCN IS NULL OR h.MaCN=@MaCN)
+    GROUP BY h.MaHLV,h.MaCN
+    ORDER BY h.MaHLV,h.MaCN
+    OPTION (RECOMPILE);
+END;
+GO
+
+-- SQL Server Agent chạy định kỳ để bắt cả các thay đổi đến hạn khi máy chủ ngừng.
+CREATE OR ALTER PROCEDURE dbo.usp_DongBoChucVuDenHan
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+    DECLARE @Luc datetime2(0) = SYSDATETIME();
+
+    UPDATE n SET ChucVu = c.ChucVu
+    FROM dbo.NHAN_VIEN AS n
+    JOIN dbo.LICH_SU_CONG_TAC AS c WITH (HOLDLOCK) ON c.MaNV = n.MaNV
+    WHERE c.TuLuc <= @Luc AND (c.DenLuc IS NULL OR @Luc < c.DenLuc)
+      AND n.ChucVu <> c.ChucVu;
+
+    SELECT @@ROWCOUNT AS SoHoSoDongBo, @Luc AS LucDongBo;
+END;
+GO
+
+-- Đối soát toàn bộ ở mỗi lần chạy, kể cả lần đầu hoặc sau nhiều ngày gián đoạn.
+-- Cùng cửa sổ đóng hai đầu với TRG_HOA_DON_UpdateLoyaltyAndRevenue trong 03.
+CREATE OR ALTER PROCEDURE dbo.usp_XetLaiHangHoiVienHangNgay
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+    DECLARE @Ngoai int = @@TRANCOUNT, @LucTinh datetime2(0), @BienMoi datetime2(0),
+            @ThangDau date, @ThangNay date, @SoHV int, @SoSua int;
+    BEGIN TRY
+        IF @Ngoai = 0 BEGIN TRANSACTION;
+        ELSE SAVE TRANSACTION H3XetHang;
+
+        -- Giữ tập hội viên ổn định đến khi cập nhật xong, kể cả khi chạy job đồng thời.
+        SELECT @SoHV = COUNT(*) FROM dbo.HOI_VIEN WITH (UPDLOCK, HOLDLOCK);
+        SET @LucTinh = SYSDATETIME();
+        SET @BienMoi = DATEADD(MONTH, -12, @LucTinh);
+        SET @ThangDau = DATEADD(DAY, 1, EOMONTH(@BienMoi));
+        SET @ThangNay = DATEFROMPARTS(YEAR(@LucTinh), MONTH(@LucTinh), 1);
+
+        -- Cộng một lần cho cả tập. Chỉ đọc hóa đơn ở hai tháng biên.
+        ;WITH ChiTieu AS (
+            SELECT ct.MaHV, ct.TongChiTieuThang AS SoTien
+            FROM dbo.CHI_TIEU_THANG_HOI_VIEN AS ct WITH (HOLDLOCK)
+            WHERE ct.NamThang >= CONVERT(char(6), @ThangDau, 112)
+              AND ct.NamThang < CONVERT(char(6), @ThangNay, 112)
+            UNION ALL
+            SELECT hd.MaHV, hd.SoTienThucTra
+            FROM dbo.HOA_DON AS hd WITH (HOLDLOCK)
+            WHERE hd.TrangThai = N'Đã thanh toán'
+              AND ((hd.NgayLap >= @BienMoi AND hd.NgayLap < @ThangDau)
+                OR (hd.NgayLap >= @ThangNay AND hd.NgayLap <= @LucTinh))
+        ), Tong AS (
+            SELECT MaHV, SUM(SoTien) AS ChiTieu
+            FROM ChiTieu
+            GROUP BY MaHV
+        )
+        UPDATE hv SET ChiTieu12ThangHienTai = ISNULL(t.ChiTieu, 0), MaHang = hh.MaHang
+        FROM dbo.HOI_VIEN AS hv
+        LEFT JOIN Tong AS t ON t.MaHV = hv.MaHV
+        CROSS APPLY (
+            SELECT TOP (1) h.MaHang FROM dbo.HANG_HOI_VIEN AS h
+            WHERE h.NguongChiTieu <= ISNULL(t.ChiTieu, 0)
+            ORDER BY h.NguongChiTieu DESC
+        ) AS hh
+        WHERE hv.ChiTieu12ThangHienTai <> ISNULL(t.ChiTieu, 0) OR hv.MaHang <> hh.MaHang
+        OPTION (RECOMPILE);
+        SET @SoSua = @@ROWCOUNT;
+        IF @Ngoai = 0 COMMIT TRANSACTION;
+
+        -- Giữ cấu trúc kết quả cho bên gọi. Đối soát toàn bộ nên không có biên cũ.
+        SELECT @LucTinh AS LucTinh, CAST(NULL AS datetime2(0)) AS BienCu, @BienMoi AS BienMoi,
+               @SoHV AS SoHoiVienCanXet, @SoSua AS SoHoiVienCapNhat;
+    END TRY
+    BEGIN CATCH
+        IF @Ngoai = 0 AND XACT_STATE() <> 0 ROLLBACK TRANSACTION;
+        ELSE IF @Ngoai > 0 AND XACT_STATE() = 1 ROLLBACK TRANSACTION H3XetHang;
+        THROW;
+    END CATCH;
+END;
+GO
 
 
 -- ============================================================================

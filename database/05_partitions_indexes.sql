@@ -216,8 +216,22 @@ GO
 
 -- ============================================================================
 -- [SLICE 3 - HIEU] CHI MUC HOI_VIEN, LICH_SU_CONG_TAC, LICH_SU_LUONG
--- (Placeholder cho Hieu bo sung - KB06, KB07)
 -- ============================================================================
+
+-- KB07: tra nhân sự theo chi nhánh và thời điểm công tác.
+-- UQ_LSCT_NV_Tu và UQ_LSL_NV_Tu trong 02 đã hỗ trợ tra lịch sử theo nhân viên.
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.LICH_SU_CONG_TAC')
+               AND name = N'IX_LSCT_CN_TuLuc')
+    CREATE NONCLUSTERED INDEX IX_LSCT_CN_TuLuc
+        ON dbo.LICH_SU_CONG_TAC (MaCN, TuLuc DESC)
+        INCLUDE (MaNV, ChucVu, DenLuc);
+GO
+
+-- KB10: đếm theo hạng trên index hẹp. KB06 tra SĐT/CCCD qua UNIQUE trong 02.
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.HOI_VIEN')
+               AND name = N'IX_HOI_VIEN_MaHang')
+    CREATE NONCLUSTERED INDEX IX_HOI_VIEN_MaHang ON dbo.HOI_VIEN (MaHang);
+GO
 
 
 -- ============================================================================
