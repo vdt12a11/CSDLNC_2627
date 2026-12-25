@@ -59,4 +59,3 @@ Một lần đo trên mẫu nhỏ ghi nhận 52 và 3 Logical Reads; elapsed SEL
 Snapshot nhanh hơn khoảng 3.58 lần trong lần đo này.
 Thời gian thực thi toàn bộ stored procedure: 307 ms.
 Kết quả đo trên môi trường Lab, không phải tải thực tế production.
-
