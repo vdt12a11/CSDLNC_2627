@@ -1199,5 +1199,367 @@ GO
 
 -- ============================================================================
 -- [SLICE 4 - TAI: THANH TOAN XET HANG O(1), HOAN TIEN (VD4) & DOANH THU (VD3)]
--- (Placeholder cho TAI-03)
 -- ============================================================================
+
+-- Danh sách dòng hàng gửi vào procedure lập và thanh toán hóa đơn.
+-- Mỗi dòng chọn đúng một trong MaGoi hoặc MaSP. Các kiểm tra nghiệp vụ
+-- được thực hiện trong procedure trước khi ghi dữ liệu.
+IF TYPE_ID(N'dbo.TVP_DongHoaDon') IS NULL
+    EXEC(N'CREATE TYPE dbo.TVP_DongHoaDon AS TABLE (
+        MaCTHD INT NOT NULL PRIMARY KEY,
+        MaGoi VARCHAR(20) NULL,
+        MaSP VARCHAR(20) NULL,
+        SoLuong INT NOT NULL,
+        DonGiaBan DECIMAL(18,2) NOT NULL
+    )');
+GO
+
+-- Giao dịch này tạo hóa đơn, ghi chi tiết và chuyển trạng thái thanh toán.
+-- Trigger trên HOA_DON chịu trách nhiệm cập nhật điểm, doanh thu và chi tiêu.
+CREATE OR ALTER PROCEDURE dbo.usp_LapVaThanhToanHoaDon
+    @MaHD VARCHAR(20),
+    @MaHV VARCHAR(20),
+    @MaNVLap VARCHAR(20),
+    @MaCN VARCHAR(20),
+    @MaCongTacLap VARCHAR(20),
+    @HinhThucThanhToan NVARCHAR(20),
+    @GiamGia DECIMAL(18,2),
+    @DongHoaDon dbo.TVP_DongHoaDon READONLY
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM @DongHoaDon)
+        THROW 52001, N'Hóa đơn cần có ít nhất một dòng chi tiết.', 1;
+
+    IF EXISTS (
+        SELECT 1 FROM @DongHoaDon
+        WHERE (MaGoi IS NULL AND MaSP IS NULL)
+           OR (MaGoi IS NOT NULL AND MaSP IS NOT NULL)
+           OR SoLuong <= 0 OR DonGiaBan < 0
+    )
+        THROW 52002, N'Mỗi dòng phải chọn đúng một loại hàng, số lượng dương và đơn giá không âm.', 1;
+
+    IF @GiamGia < 0
+        THROW 52003, N'Giảm giá không được âm.', 1;
+
+    BEGIN TRY
+        BEGIN TRANSACTION;
+
+        IF EXISTS (SELECT 1 FROM dbo.HOA_DON WITH (UPDLOCK, HOLDLOCK) WHERE MaHD = @MaHD)
+            THROW 52004, N'Mã hóa đơn đã tồn tại.', 1;
+
+        INSERT dbo.HOA_DON
+            (MaHD, MaHV, MaNVLap, MaCN, MaCongTacLap, HinhThucThanhToan, GiamGia, TrangThai)
+        VALUES
+            (@MaHD, @MaHV, @MaNVLap, @MaCN, @MaCongTacLap, @HinhThucThanhToan, 0, N'Chờ thanh toán');
+
+        INSERT dbo.CT_HOA_DON (MaHD, MaCTHD, MaGoi, MaSP, SoLuong, DonGiaBan)
+        SELECT @MaHD, MaCTHD, MaGoi, MaSP, SoLuong, DonGiaBan
+        FROM @DongHoaDon;
+
+        -- Chỉ áp giảm giá sau khi trigger chi tiết đã đồng bộ TongTien.
+        -- Nếu cập nhật ở lệnh INSERT hóa đơn, CHECK GiamGia <= TongTien sẽ
+        -- từ chối mọi hóa đơn có giảm giá vì TongTien ban đầu bằng 0.
+        IF @GiamGia > 0
+            UPDATE dbo.HOA_DON
+            SET GiamGia = @GiamGia
+            WHERE MaHD = @MaHD;
+
+        IF EXISTS (
+            SELECT 1
+            FROM @DongHoaDon d
+            LEFT JOIN dbo.GOI_DICH_VU g WITH (HOLDLOCK) ON g.MaGoi = d.MaGoi
+            WHERE d.MaGoi IS NOT NULL
+              AND (g.MaGoi IS NULL OR g.TrangThai <> N'Đang bán')
+        )
+            THROW 52008, N'Gói dịch vụ không tồn tại hoặc đã ngừng bán.', 1;
+
+        -- Mỗi đơn vị gói trên chi tiết hóa đơn tạo một đăng ký và giữ khóa
+        -- ghép (MaHD, MaCTHD) để đối chiếu về đúng dòng đã bán.
+        DECLARE @NgayBatDau DATE = CONVERT(DATE, SYSDATETIME());
+        ;WITH SoThuTu AS (
+            SELECT TOP (
+                ISNULL((SELECT MAX(SoLuong) FROM @DongHoaDon WHERE MaGoi IS NOT NULL), 0)
+            ) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS SoLuong
+            FROM sys.all_objects a
+            CROSS JOIN sys.all_objects b
+        )
+        INSERT dbo.DANG_KY_GOI
+            (MaDK, MaHV, MaGoi, MaLoaiDV, MaHD, MaCTHD,
+             NgayBatDau, NgayKetThuc, TrangThai, SoBuoiPTConLai)
+        SELECT
+            'DK' + LEFT(REPLACE(CONVERT(VARCHAR(36), NEWID()), '-', ''), 18),
+            @MaHV,
+            d.MaGoi,
+            g.MaLoaiDV,
+            @MaHD,
+            d.MaCTHD,
+            @NgayBatDau,
+            DATEADD(DAY, COALESCE(g.ThoiHan, 0), @NgayBatDau),
+            N'Hoạt động',
+            g.SoBuoiPT
+        FROM @DongHoaDon d
+        JOIN dbo.GOI_DICH_VU g ON g.MaGoi = d.MaGoi
+        JOIN SoThuTu n ON n.SoLuong <= d.SoLuong
+        WHERE d.MaGoi IS NOT NULL;
+
+        -- Trừ kho theo tổng số lượng từng sản phẩm để cùng sản phẩm có thể
+        -- xuất hiện ở nhiều dòng chi tiết mà vẫn kiểm tra đủ hàng chính xác.
+        DECLARE @SoLuongXuat TABLE (
+            MaSP VARCHAR(20) NOT NULL PRIMARY KEY,
+            SoLuong INT NOT NULL
+        );
+        INSERT @SoLuongXuat (MaSP, SoLuong)
+        SELECT MaSP, SUM(SoLuong)
+        FROM @DongHoaDon
+        WHERE MaSP IS NOT NULL
+        GROUP BY MaSP;
+
+        IF EXISTS (
+            SELECT 1
+            FROM @SoLuongXuat x
+            LEFT JOIN dbo.SAN_PHAM_BAN_LE sp WITH (HOLDLOCK) ON sp.MaSP = x.MaSP
+            WHERE sp.MaSP IS NULL OR sp.TrangThai <> N'Đang bán'
+        )
+            THROW 52005, N'Sản phẩm không tồn tại hoặc đã ngừng bán.', 1;
+
+        IF EXISTS (
+            SELECT 1
+            FROM @SoLuongXuat x
+            LEFT JOIN dbo.TON_KHO tk WITH (UPDLOCK, HOLDLOCK)
+              ON tk.MaCN = @MaCN AND tk.MaSP = x.MaSP
+            WHERE tk.MaSP IS NULL OR tk.TrangThai <> N'Đang bán' OR tk.SoLuong < x.SoLuong
+        )
+            THROW 52006, N'Kho không có đủ sản phẩm đang bán tại chi nhánh.', 1;
+
+        DECLARE @TonSau TABLE (
+            MaSP VARCHAR(20) NOT NULL PRIMARY KEY,
+            SoLuongSauBienDong INT NOT NULL
+        );
+
+        UPDATE tk WITH (UPDLOCK, HOLDLOCK)
+        SET tk.SoLuong = tk.SoLuong - x.SoLuong,
+            tk.TrangThai = CASE WHEN tk.SoLuong - x.SoLuong = 0 THEN N'Hết hàng' ELSE tk.TrangThai END,
+            tk.NgayCapNhat = SYSDATETIME()
+        OUTPUT inserted.MaSP, inserted.SoLuong INTO @TonSau (MaSP, SoLuongSauBienDong)
+        FROM dbo.TON_KHO tk
+        JOIN @SoLuongXuat x ON x.MaSP = tk.MaSP
+        WHERE tk.MaCN = @MaCN
+          AND tk.TrangThai = N'Đang bán'
+          AND tk.SoLuong >= x.SoLuong;
+
+        IF (SELECT COUNT(*) FROM @TonSau) <> (SELECT COUNT(*) FROM @SoLuongXuat)
+            THROW 52007, N'Tồn kho thay đổi đồng thời; giao dịch xuất hàng bị hủy.', 1;
+
+        INSERT dbo.LICH_SU_TON_KHO
+            (MaCN, MaSP, LoaiBienDong, SoLuongThayDoi, SoLuongSauBienDong,
+             MaChungTu, MaNVThucHien, LyDo)
+        SELECT @MaCN, x.MaSP, N'Xuất bán', -x.SoLuong, s.SoLuongSauBienDong,
+               @MaHD, @MaNVLap, N'Xuất bán theo hóa đơn ' + @MaHD
+        FROM @SoLuongXuat x
+        JOIN @TonSau s ON s.MaSP = x.MaSP;
+
+        UPDATE dbo.HOA_DON
+        SET TrangThai = N'Đã thanh toán'
+        WHERE MaHD = @MaHD;
+
+        COMMIT TRANSACTION;
+
+        SELECT MaHD, TongTien, GiamGia, SoTienThucTra, TrangThai
+        FROM dbo.HOA_DON
+        WHERE MaHD = @MaHD;
+    END TRY
+    BEGIN CATCH
+        IF XACT_STATE() <> 0 ROLLBACK TRANSACTION;
+        THROW;
+    END CATCH;
+END;
+GO
+
+-- Hoàn tiền, hoàn kho và hủy đăng ký gói trong cùng giao dịch.
+-- Trigger hóa đơn đảo điểm, chi tiêu tháng và doanh thu theo hóa đơn gốc.
+CREATE OR ALTER PROCEDURE dbo.usp_HoanTienHoaDon
+    @MaHD VARCHAR(20)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    BEGIN TRY
+        BEGIN TRANSACTION;
+
+        DECLARE @TrangThai NVARCHAR(20);
+        DECLARE @MaCN VARCHAR(20);
+        SELECT @TrangThai = TrangThai, @MaCN = MaCN
+        FROM dbo.HOA_DON WITH (UPDLOCK, HOLDLOCK)
+        WHERE MaHD = @MaHD;
+
+        IF @TrangThai IS NULL
+            THROW 52009, N'Không tìm thấy hóa đơn cần hoàn tiền.', 1;
+
+        IF @TrangThai <> N'Đã thanh toán'
+            THROW 52010, N'Chỉ hoàn tiền được cho hóa đơn đã thanh toán.', 1;
+
+        -- Dùng cùng khóa đăng ký với thủ tục đặt lịch PT để kiểm tra lịch
+        -- và hủy gói trong cùng giao dịch.
+        DECLARE @DangKy TABLE (MaDK VARCHAR(20) NOT NULL PRIMARY KEY);
+        INSERT @DangKy (MaDK)
+        SELECT dk.MaDK
+        FROM dbo.DANG_KY_GOI dk WITH (UPDLOCK, HOLDLOCK)
+        WHERE dk.MaHD = @MaHD;
+
+        IF EXISTS (
+            SELECT 1
+            FROM @DangKy dk
+            JOIN dbo.LICH_HEN_PT lh WITH (READCOMMITTEDLOCK) ON lh.MaDK = dk.MaDK
+            WHERE lh.TrangThai IN (N'Đã đặt', N'Đã hoàn thành')
+        )
+            THROW 52014, N'Không thể hoàn tiền khi gói còn lịch PT đã đặt hoặc đã có buổi hoàn thành.', 1;
+
+        DECLARE @SoLuongNhapLai TABLE (
+            MaSP VARCHAR(20) NOT NULL PRIMARY KEY,
+            SoLuong INT NOT NULL
+        );
+        INSERT @SoLuongNhapLai (MaSP, SoLuong)
+        SELECT MaSP, SUM(SoLuong)
+        FROM dbo.CT_HOA_DON
+        WHERE MaHD = @MaHD AND MaSP IS NOT NULL
+        GROUP BY MaSP;
+
+        -- Chỉ hoàn kho khi thẻ kho chứng minh đủ số lượng đã xuất và chưa hoàn.
+        IF EXISTS (
+            SELECT 1
+            FROM @SoLuongNhapLai x
+            OUTER APPLY (
+                SELECT SUM(CASE WHEN k.LoaiBienDong = N'Xuất bán' THEN -k.SoLuongThayDoi ELSE 0 END) AS DaXuat,
+                       SUM(CASE WHEN k.LoaiBienDong = N'Hoàn trả' THEN k.SoLuongThayDoi ELSE 0 END) AS DaHoan
+                FROM dbo.LICH_SU_TON_KHO k
+                WHERE k.MaChungTu = @MaHD AND k.MaCN = @MaCN AND k.MaSP = x.MaSP
+                  AND k.LoaiBienDong IN (N'Xuất bán', N'Hoàn trả')
+            ) k
+            WHERE COALESCE(k.DaXuat, 0) <> x.SoLuong OR COALESCE(k.DaHoan, 0) <> 0
+        )
+            THROW 52015, N'Thẻ kho xuất bán hoặc hoàn trả không khớp hóa đơn cần hoàn tiền.', 1;
+
+        DECLARE @MaSP VARCHAR(20), @SoLuong INT;
+        DECLARE HoanKho CURSOR LOCAL FAST_FORWARD FOR
+            SELECT MaSP, SoLuong FROM @SoLuongNhapLai ORDER BY MaSP;
+        OPEN HoanKho;
+        FETCH NEXT FROM HoanKho INTO @MaSP, @SoLuong;
+        WHILE @@FETCH_STATUS = 0
+        BEGIN
+            EXEC dbo.usp_HoanTraTonKho
+                @MaCN = @MaCN, @MaSP = @MaSP, @SoLuongHoan = @SoLuong, @MaHD = @MaHD;
+            FETCH NEXT FROM HoanKho INTO @MaSP, @SoLuong;
+        END;
+        CLOSE HoanKho;
+        DEALLOCATE HoanKho;
+
+        UPDATE dk
+        SET TrangThai = N'Đã hủy'
+        FROM dbo.DANG_KY_GOI dk
+        JOIN @DangKy d ON d.MaDK = dk.MaDK
+        WHERE dk.TrangThai = N'Hoạt động';
+
+        UPDATE dbo.HOA_DON
+        SET TrangThai = N'Đã hoàn tiền'
+        WHERE MaHD = @MaHD
+          AND TrangThai = N'Đã thanh toán';
+
+        IF @@ROWCOUNT <> 1
+            THROW 52011, N'Trạng thái hóa đơn đã đổi; không ghi nhận hoàn tiền lần nữa.', 1;
+
+        COMMIT TRANSACTION;
+
+        SELECT MaHD, TrangThai, TongTien, GiamGia, SoTienThucTra
+        FROM dbo.HOA_DON
+        WHERE MaHD = @MaHD;
+    END TRY
+    BEGIN CATCH
+        IF XACT_STATE() <> 0 ROLLBACK TRANSACTION;
+        THROW;
+    END CATCH;
+END;
+GO
+
+-- Báo cáo doanh thu theo ngày và chi nhánh từ bảng tổng hợp được trigger duy trì.
+CREATE OR ALTER PROCEDURE dbo.usp_BaoCaoDoanhThu
+    @TuNgay DATE,
+    @DenNgay DATE,
+    @MaCN VARCHAR(20) = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF @TuNgay IS NULL OR @DenNgay IS NULL OR @TuNgay > @DenNgay
+        THROW 52012, N'Khoảng ngày báo cáo không hợp lệ.', 1;
+
+    SELECT
+        Ngay,
+        MaCN,
+        SoHoaDonThanhToan AS SoHoaDon,
+        TongTienHang,
+        TongGiamGia,
+        DoanhThuThucTra
+    FROM dbo.THONG_KE_DOANH_THU_NGAY
+    WHERE Ngay >= @TuNgay
+      AND Ngay <= @DenNgay
+      AND (@MaCN IS NULL OR MaCN = @MaCN)
+    ORDER BY Ngay, MaCN;
+END;
+GO
+
+-- Top gói theo tổng giá trị dòng bán đã thanh toán trong sáu tháng gần nhất.
+CREATE OR ALTER PROCEDURE dbo.usp_TopGoiDoanhThu6Thang
+    @SoLuongTop INT = 10
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF @SoLuongTop <= 0
+        THROW 52013, N'Số lượng kết quả top phải lớn hơn 0.', 1;
+
+    DECLARE @LucChot DATETIME2(0) = SYSDATETIME();
+    DECLARE @TuLuc DATETIME2(0) = DATEADD(MONTH, -6, @LucChot);
+
+    SELECT TOP (@SoLuongTop)
+        g.MaGoi,
+        g.TenGoi,
+        COUNT_BIG(*) AS SoDongBan,
+        SUM(ct.SoLuong) AS SoLuongGoiBan,
+        SUM(ct.ThanhTien) AS DoanhThuTruocGiamGia
+    FROM dbo.HOA_DON hd
+    JOIN dbo.CT_HOA_DON ct ON ct.MaHD = hd.MaHD
+    JOIN dbo.GOI_DICH_VU g ON g.MaGoi = ct.MaGoi
+    WHERE ct.MaGoi IS NOT NULL
+      AND hd.TrangThai = N'Đã thanh toán'
+      AND hd.NgayLap >= @TuLuc
+      AND hd.NgayLap <= @LucChot
+    GROUP BY g.MaGoi, g.TenGoi
+    ORDER BY SUM(ct.ThanhTien) DESC, g.MaGoi;
+END;
+GO
+
+-- Thống kê số lượng và tỷ lệ hội viên theo hạng hiện được lưu trên hồ sơ.
+CREATE OR ALTER PROCEDURE dbo.usp_PhanBoHangHoiVien
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT
+        h.MaHang,
+        h.TenHang,
+        COUNT_BIG(hv.MaHV) AS SoHoiVien,
+        CAST(
+            100.0 * COUNT_BIG(hv.MaHV)
+            / NULLIF(SUM(COUNT_BIG(hv.MaHV)) OVER (), 0)
+            AS DECIMAL(6,2)
+        ) AS TyLePhanTram
+    FROM dbo.HANG_HOI_VIEN h
+    LEFT JOIN dbo.HOI_VIEN hv ON hv.MaHang = h.MaHang
+    GROUP BY h.MaHang, h.TenHang, h.NguongChiTieu
+    ORDER BY h.NguongChiTieu;
+END;
+GO
