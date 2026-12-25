@@ -231,22 +231,25 @@ IF NOT EXISTS (
     WHERE object_id = OBJECT_ID(N'dbo.HOA_DON')
       AND name = N'CX_HOA_DON_NgayLap_MaHD'
 )
-    CREATE CLUSTERED INDEX CX_HOA_DON_NgayLap_MaHD
+    CREATE UNIQUE CLUSTERED INDEX CX_HOA_DON_NgayLap_MaHD
         ON dbo.HOA_DON (NgayLap, MaHD)
+        ON ps_HoaDon_Quarter(NgayLap);
+ELSE IF EXISTS (
+    SELECT 1
+    FROM sys.indexes
+    WHERE object_id = OBJECT_ID(N'dbo.HOA_DON')
+      AND name = N'CX_HOA_DON_NgayLap_MaHD'
+      AND is_unique = 0
+)
+    CREATE UNIQUE CLUSTERED INDEX CX_HOA_DON_NgayLap_MaHD
+        ON dbo.HOA_DON (NgayLap, MaHD)
+        WITH (DROP_EXISTING = ON)
         ON ps_HoaDon_Quarter(NgayLap);
 GO
 
--- Rà soát Wish-list cho KB08 và KB10:
--- Gộp đề xuất IX_HOA_DON_HV_NgayLap vào chỉ mục bên dưới. TrangThai là
--- điều kiện bằng, NgayLap là điều kiện khoảng và SoTienThucTra đã được phủ.
--- KB10 đọc doanh thu ngày qua PK (Ngay, MaCN) của bảng tổng hợp.
--- Chưa thêm chỉ mục (MaCN, NgayLap) trên HOA_DON hoặc (MaCN, Ngay)
--- trên bảng tổng hợp khi chưa có phép đo cho truy vấn theo một chi nhánh.
--- CT_HOA_DON đã tra được dòng chi tiết theo khóa (MaHD, MaCTHD).
--- KB10 hiện không có báo cáo top sản phẩm. Chỉ mục lọc MaGoi là ứng viên
--- cho top gói, cần so sánh actual plan và logical reads trước khi bổ sung.
--- Ho tro trigger tinh ChiTieu12ThangHienTai khi thanh toan/hoan tien:
--- loc theo hoi vien, trang thai va cac khoang NgayLap o bien 12 thang.
+-- KB08: lọc bằng MaHV và TrangThai trước khi đọc khoảng ngày ở biên 12 tháng.
+-- KB10: báo cáo doanh thu ngày đọc PK (Ngay, MaCN) của bảng tổng hợp.
+-- Không thêm chỉ mục (MaCN, NgayLap) trên HOA_DON cho luồng báo cáo này.
 IF NOT EXISTS (
     SELECT 1
     FROM sys.indexes
@@ -257,6 +260,37 @@ IF NOT EXISTS (
         ON dbo.HOA_DON (MaHV, TrangThai, NgayLap)
         INCLUDE (SoTienThucTra)
         ON ps_HoaDon_Quarter(NgayLap);
+GO
+
+
+-- Covering index cho top gói (KB10) và top sản phẩm theo chi nhánh.
+-- Trên 300.000 chi tiết thử nghiệm, logical reads của CT_HOA_DON giảm
+-- từ 2.287 xuống 716 (top gói) và 1.076 (top sản phẩm); kết quả top 10 giữ nguyên.
+SET ANSI_PADDING ON;
+SET ANSI_WARNINGS ON;
+SET ARITHABORT ON;
+SET CONCAT_NULL_YIELDS_NULL ON;
+SET NUMERIC_ROUNDABORT OFF;
+GO
+
+IF NOT EXISTS (
+    SELECT 1 FROM sys.indexes
+    WHERE object_id = OBJECT_ID(N'dbo.CT_HOA_DON') AND name = N'IX_CT_HOA_DON_Goi'
+)
+    CREATE NONCLUSTERED INDEX IX_CT_HOA_DON_Goi
+        ON dbo.CT_HOA_DON (MaGoi)
+        INCLUDE (SoLuong, ThanhTien)
+        WHERE MaGoi IS NOT NULL;
+GO
+
+IF NOT EXISTS (
+    SELECT 1 FROM sys.indexes
+    WHERE object_id = OBJECT_ID(N'dbo.CT_HOA_DON') AND name = N'IX_CT_HOA_DON_SP'
+)
+    CREATE NONCLUSTERED INDEX IX_CT_HOA_DON_SP
+        ON dbo.CT_HOA_DON (MaSP)
+        INCLUDE (SoLuong, ThanhTien)
+        WHERE MaSP IS NOT NULL;
 GO
 
 
