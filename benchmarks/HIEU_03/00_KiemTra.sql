@@ -28,7 +28,7 @@ SELECT OBJECT_NAME(i.object_id) AS Bang,i.name AS ChiMuc,i.is_unique,i.is_unique
        c.name AS Cot,k.key_ordinal,k.is_included_column
 FROM sys.indexes i JOIN sys.index_columns k ON k.object_id=i.object_id AND k.index_id=i.index_id
 JOIN sys.columns c ON c.object_id=k.object_id AND c.column_id=k.column_id
-WHERE i.object_id IN (OBJECT_ID('dbo.LICH_SU_CONG_TAC'),OBJECT_ID('dbo.LICH_SU_LUONG'),
+WHERE i.object_id IN (OBJECT_ID('dbo.HOI_VIEN'),OBJECT_ID('dbo.LICH_SU_CONG_TAC'),OBJECT_ID('dbo.LICH_SU_LUONG'),
                       OBJECT_ID('dbo.HOA_DON'),OBJECT_ID('dbo.LICH_HEN_PT'))
 ORDER BY Bang,ChiMuc,k.index_column_id;
 PRINT N'Đủ đối tượng để bắt đầu. Kiểm tra đúng tên CSDL trước khi chạy 04 và 05.';

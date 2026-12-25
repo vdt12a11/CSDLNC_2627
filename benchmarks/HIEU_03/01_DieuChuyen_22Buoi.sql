@@ -2,6 +2,7 @@
 -- Cả ca đúng và ca lỗi đều hoàn tác dữ liệu. IDENTITY có thể tăng sau khi rollback.
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
+SET QUOTED_IDENTIFIER ON;
 SET ARITHABORT ON;
 SET NUMERIC_ROUNDABORT OFF;
 IF @@TRANCOUNT<>0 THROW 51600,N'Mở cửa sổ SSMS mới để không ảnh hưởng giao dịch khác.',1;
@@ -119,6 +120,26 @@ BEGIN TRY
     EXEC dbo.usp_DieuChuyenNhanSu 'H3_LT','H3_A',N'Nhân viên bán hàng',@T,N'Thử đồng bộ chức vụ';
     IF NOT EXISTS (SELECT 1 FROM dbo.NHAN_VIEN WHERE MaNV='H3_LT' AND ChucVu=N'Nhân viên bán hàng')
         THROW 51607,N'Chưa đồng bộ chức vụ có hiệu lực.',1;
+
+    -- Hẹn đổi chức vụ, chạy đúng thủ tục của Agent trước và sau mốc.
+    DECLARE @DenHan datetime2(0) = DATEADD(SECOND, 5, SYSDATETIME());
+    EXEC dbo.usp_DieuChuyenNhanSu 'H3_LT','H3_A',N'Lễ tân',@DenHan,N'Đổi chức vụ đến hạn';
+    EXEC dbo.usp_DongBoChucVuDenHan;
+    IF NOT EXISTS (SELECT 1 FROM dbo.NHAN_VIEN WHERE MaNV='H3_LT' AND ChucVu=N'Nhân viên bán hàng')
+        OR NOT EXISTS (SELECT 1 FROM dbo.LICH_SU_CONG_TAC
+                       WHERE MaNV='H3_LT' AND TuLuc=@DenHan AND ChucVu=N'Lễ tân' AND DenLuc IS NULL)
+        THROW 51609,N'Chức vụ đổi trước hạn hoặc thiếu khoảng công tác mới.',1;
+
+    WHILE SYSDATETIME() < @DenHan
+        WAITFOR DELAY '00:00:01';
+    EXEC dbo.usp_DongBoChucVuDenHan;
+    IF NOT EXISTS (SELECT 1 FROM dbo.NHAN_VIEN WHERE MaNV='H3_LT' AND ChucVu=N'Lễ tân')
+        THROW 51610,N'Chưa cập nhật chức vụ đến hạn.',1;
+    DECLARE @DongBo TABLE (SoHoSoDongBo int, LucDongBo datetime2(0));
+    INSERT @DongBo EXEC dbo.usp_DongBoChucVuDenHan;
+    IF NOT EXISTS (SELECT 1 FROM @DongBo WHERE SoHoSoDongBo=0)
+        THROW 51611,N'Chạy lại đã sửa hồ sơ vừa đồng bộ.',1;
+    SELECT N'PASS' AS ChucVuDenHan, @DenHan AS ThoiDiemHieuLuc;
 
     -- Lịch hủy không ngăn chuyển. Lịch còn đặt ở A sau đó phải chặn chuyển về B.
     INSERT dbo.LICH_HEN_PT (MaHV,MaHLV,MaCN,MaDK,BatDau,KetThuc)

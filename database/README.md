@@ -9,6 +9,10 @@ Chạy tuần tự các file từ `01` đến `06` trên SQL Server Management S
 5. `05_partitions_indexes.sql` — Tạo **Mức 3**: Partition Function/Scheme (`CHECK_IN`, `HOA_DON`) và toàn bộ Covering/Filtered Indexes.
 6. `06_views_security.sql` — Tạo Views / Indexed Views và phân quyền `DATABASE ROLE` / `GRANT` / `REVOKE`.
 
+### Lịch SQL Server Agent
+
+Sau khi cài 04, chạy riêng `07_job_dong_bo_chuc_vu.sql` trên máy có SQL Server Agent để đồng bộ chức vụ đến hạn mỗi phút. Job xét hạng chạy hằng ngày lúc 00:05 và đối soát toàn bộ hội viên ngay lần đầu. Xem [cách cài lịch và kiểm thử](../benchmarks/HIEU_03/README.md).
+
 ### Hóa đơn, điểm và doanh thu
 
 Hai schema cùng có `HOA_DON` và `CT_HOA_DON`. Chỉ bản vật lý lưu thêm

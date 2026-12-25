@@ -159,6 +159,17 @@ GRANT SELECT ON OBJECT::dbo.v_QuanLyCN_NhanSu TO Role_QuanLyCN;
 GRANT SELECT ON OBJECT::dbo.v_GiamDoc_NhanSuLuong TO Role_GiamDoc;
 GO
 
+-- Cấp quyền sau khi tạo role. Bản HIEU-01 có thể chạy 06 trước khi cài 04.
+IF OBJECT_ID(N'dbo.usp_DieuChuyenNhanSu', N'P') IS NOT NULL
+    GRANT EXECUTE ON OBJECT::dbo.usp_DieuChuyenNhanSu TO Role_QuanLyCN, Role_GiamDoc;
+IF OBJECT_ID(N'dbo.usp_TinhHoaHongVaHieuSuatPT', N'P') IS NOT NULL
+    GRANT EXECUTE ON OBJECT::dbo.usp_TinhHoaHongVaHieuSuatPT TO Role_QuanLyCN, Role_GiamDoc;
+IF OBJECT_ID(N'dbo.usp_XetLaiHangHoiVienHangNgay', N'P') IS NOT NULL
+    GRANT EXECUTE ON OBJECT::dbo.usp_XetLaiHangHoiVienHangNgay TO Role_GiamDoc;
+IF OBJECT_ID(N'dbo.usp_DongBoChucVuDenHan', N'P') IS NOT NULL
+    GRANT EXECUTE ON OBJECT::dbo.usp_DongBoChucVuDenHan TO Role_GiamDoc;
+GO
+
 -- Báo cáo doanh thu theo ngày/chi nhánh. Giữ tổng tiền và giảm giá riêng trong
 -- indexed view; phép trừ được tính ở truy vấn bên ngoài để SQL Server tạo index ổn định.
 SET ANSI_NULLS ON;
