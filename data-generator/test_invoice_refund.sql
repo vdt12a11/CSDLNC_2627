@@ -22,14 +22,14 @@ DECLARE @KetThuc DATETIME2(0) = DATEADD(HOUR, 1, @BatDau);
 DECLARE @Dong dbo.TVP_DongHoaDon;
 
 -- Mỗi ca tự tạo dữ liệu, ca thành công rollback và ca lỗi được procedure rollback.
--- Ca 1 bán lẻ (hai dòng cùng sản phẩm); ca 2 gói chưa dùng; ca 3 hỗn hợp còn lịch PT.
+-- Ca 1 bán lẻ; ca 2 gói chưa dùng; ca 3 còn lịch PT; ca 4 đã hoàn thành buổi PT.
 DECLARE @Ca INT = 1;
-WHILE @Ca <= 3
+WHILE @Ca <= 4
 BEGIN
     BEGIN TRY
         BEGIN TRANSACTION;
-        INSERT dbo.HOI_VIEN (MaHV, HoTen, CCCD, SDT)
-        VALUES (@Tag, N'Hội viên kiểm thử', @Tag, @Tag);
+        INSERT dbo.HOI_VIEN (MaHV, HoTen, CCCD, SDT, NgayDangKy)
+        VALUES (@Tag, N'Hội viên kiểm thử', @Tag, @Tag, @TuLuc);
         INSERT dbo.CHI_NHANH (MaCN, TenCN, DiaChi, SDT, GioMoCua, GioDongCua, SucChuaToiDa)
         VALUES (@Tag, N'Chi nhánh kiểm thử', N'Địa chỉ thử', @Tag, '06:00', '22:00', 100);
         INSERT dbo.NHAN_VIEN (MaNV, HoTen, SDT, ChucVu, ThoiDiemVaoLam)
@@ -48,6 +48,37 @@ BEGIN
         VALUES (@Tag, @Tag, @Tag, @TuLuc);
         INSERT dbo.GOI_DICH_VU (MaGoi, TenGoi, MaLoaiDV, ThoiHan, SoBuoiPT, Gia)
         VALUES (@Tag, @Tag, @Tag, 30, 5, 100000);
+
+        IF @Ca = 4
+        BEGIN
+            -- Giờ lập cố định để buổi PT nằm trong thời hạn gói và đã kết thúc.
+            DECLARE @NgayDaTap DATE = DATEADD(DAY, -1, @Ngay);
+            DECLARE @GioLap DATETIME2(0) = DATEADD(HOUR, 8, CAST(@NgayDaTap AS DATETIME2(0)));
+            DECLARE @GioTap DATETIME2(0) = DATEADD(HOUR, 2, @GioLap);
+            DECLARE @GioKetThuc DATETIME2(0) = DATEADD(HOUR, 1, @GioTap);
+            DECLARE @MaLichDaTap BIGINT;
+
+            INSERT dbo.LICH_SU_LUONG (MaLuong, MaNV, TuLuc, LuongCoBan, DonGiaHoaHongPT)
+            VALUES (@Tag, @Tag, @TuLuc, 5000000, 100000);
+            INSERT dbo.HOA_DON (MaHD, MaHV, MaNVLap, MaCN, MaCongTacLap, NgayLap, HinhThucThanhToan)
+            VALUES (@Tag, @Tag, @Tag, @Tag, @Tag, @GioLap, N'Tiền mặt');
+            INSERT dbo.CT_HOA_DON (MaHD, MaCTHD, MaGoi, SoLuong, DonGiaBan)
+            VALUES (@Tag, 1, @Tag, 1, 100000);
+            INSERT dbo.DANG_KY_GOI (MaDK, MaHV, MaGoi, MaLoaiDV, MaHD, MaCTHD,
+                                    NgayBatDau, NgayKetThuc, SoBuoiPTConLai)
+            VALUES (@Tag, @Tag, @Tag, @Tag, @Tag, 1, @NgayDaTap, DATEADD(DAY, 30, @NgayDaTap), 5);
+            UPDATE dbo.HOA_DON SET TrangThai = N'Đã thanh toán' WHERE MaHD = @Tag;
+
+            EXEC dbo.usp_DatLichPT @Tag, @Tag, @Tag, @Tag, @GioTap, @GioKetThuc,
+                                   @MaLichMoi = @MaLichDaTap OUTPUT;
+            EXEC dbo.usp_HoanThanhBuoiTapPT @MaLichDaTap;
+            IF NOT EXISTS (SELECT 1 FROM dbo.LICH_HEN_PT WHERE MaLich = @MaLichDaTap
+                           AND TrangThai = N'Đã hoàn thành')
+                THROW 52108, N'Ca thử phải ghi nhận một buổi PT đã hoàn thành.', 1;
+
+            EXEC dbo.usp_HoanTienHoaDon @Tag;
+            THROW 52109, N'Hóa đơn có buổi PT đã hoàn thành phải bị chặn hoàn tiền.', 1;
+        END;
 
         DELETE FROM @Dong;
         IF @Ca IN (1, 3)
@@ -107,7 +138,7 @@ BEGIN
     END TRY
     BEGIN CATCH
         IF XACT_STATE() <> 0 ROLLBACK TRANSACTION;
-        IF ERROR_NUMBER() <> CASE WHEN @Ca = 3 THEN 52014 ELSE 52010 END THROW;
+        IF ERROR_NUMBER() <> CASE WHEN @Ca IN (3, 4) THEN 52014 ELSE 52010 END THROW;
     END CATCH;
 
     SELECT @Ca AS CaKiemThu, N'PASS' AS KetQua;
