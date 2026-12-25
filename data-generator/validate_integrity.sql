@@ -50,17 +50,18 @@ FROM (
 ) mismatches;
 
 INSERT #IntegrityErrors
-SELECT N'Kho', N'Dong ban san pham khong co the kho xuat ban khop', COUNT_BIG(*)
+SELECT N'Kho', N'Số lượng xuất bán trừ hoàn trả không khớp trạng thái hóa đơn', COUNT_BIG(*)
 FROM (
-    SELECT hd.MaHD, hd.MaCN, ct.MaSP, SUM(ct.SoLuong) AS SoLuong
+    SELECT hd.MaHD, hd.MaCN, ct.MaSP,
+           SUM(CASE WHEN hd.TrangThai = N'Đã thanh toán' THEN ct.SoLuong ELSE 0 END) AS SoLuong
     FROM dbo.HOA_DON hd JOIN dbo.CT_HOA_DON ct ON ct.MaHD = hd.MaHD
-    WHERE hd.TrangThai = N'Đã thanh toán' AND ct.MaSP IS NOT NULL
+    WHERE hd.TrangThai IN (N'Đã thanh toán', N'Đã hoàn tiền') AND ct.MaSP IS NOT NULL
     GROUP BY hd.MaHD, hd.MaCN, ct.MaSP
 ) sold
 LEFT JOIN (
     SELECT MaChungTu, MaCN, MaSP, SUM(-SoLuongThayDoi) AS SoLuong
     FROM dbo.LICH_SU_TON_KHO
-    WHERE LoaiBienDong = N'Xuất bán'
+    WHERE LoaiBienDong IN (N'Xuất bán', N'Hoàn trả')
     GROUP BY MaChungTu, MaCN, MaSP
 ) stock ON stock.MaChungTu = sold.MaHD AND stock.MaCN = sold.MaCN AND stock.MaSP = sold.MaSP
 WHERE ISNULL(stock.SoLuong, 0) <> sold.SoLuong;

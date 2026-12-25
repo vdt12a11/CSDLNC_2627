@@ -1087,8 +1087,8 @@ BEGIN
 END;
 GO
 
--- Hoàn tiền chỉ đổi trạng thái một lần. Trigger hóa đơn đảo điểm, chi tiêu
--- tháng và doanh thu từ chính dữ liệu gốc của hóa đơn đã thanh toán.
+-- Hoàn tiền, hoàn kho và hủy đăng ký gói trong cùng giao dịch.
+-- Trigger hóa đơn đảo điểm, chi tiêu tháng và doanh thu theo hóa đơn gốc.
 CREATE OR ALTER PROCEDURE dbo.usp_HoanTienHoaDon
     @MaHD VARCHAR(20)
 AS
@@ -1100,7 +1100,8 @@ BEGIN
         BEGIN TRANSACTION;
 
         DECLARE @TrangThai NVARCHAR(20);
-        SELECT @TrangThai = TrangThai
+        DECLARE @MaCN VARCHAR(20);
+        SELECT @TrangThai = TrangThai, @MaCN = MaCN
         FROM dbo.HOA_DON WITH (UPDLOCK, HOLDLOCK)
         WHERE MaHD = @MaHD;
 
@@ -1109,6 +1110,67 @@ BEGIN
 
         IF @TrangThai <> N'Đã thanh toán'
             THROW 52010, N'Chỉ hoàn tiền được cho hóa đơn đã thanh toán.', 1;
+
+        -- Dùng cùng khóa đăng ký với thủ tục đặt lịch PT để kiểm tra lịch
+        -- và hủy gói trong cùng giao dịch.
+        DECLARE @DangKy TABLE (MaDK VARCHAR(20) NOT NULL PRIMARY KEY);
+        INSERT @DangKy (MaDK)
+        SELECT dk.MaDK
+        FROM dbo.DANG_KY_GOI dk WITH (UPDLOCK, HOLDLOCK)
+        WHERE dk.MaHD = @MaHD;
+
+        IF EXISTS (
+            SELECT 1
+            FROM @DangKy dk
+            JOIN dbo.LICH_HEN_PT lh WITH (READCOMMITTEDLOCK) ON lh.MaDK = dk.MaDK
+            WHERE lh.TrangThai IN (N'Đã đặt', N'Đã hoàn thành')
+        )
+            THROW 52014, N'Không thể hoàn tiền khi gói còn lịch PT đã đặt hoặc đã có buổi hoàn thành.', 1;
+
+        DECLARE @SoLuongNhapLai TABLE (
+            MaSP VARCHAR(20) NOT NULL PRIMARY KEY,
+            SoLuong INT NOT NULL
+        );
+        INSERT @SoLuongNhapLai (MaSP, SoLuong)
+        SELECT MaSP, SUM(SoLuong)
+        FROM dbo.CT_HOA_DON
+        WHERE MaHD = @MaHD AND MaSP IS NOT NULL
+        GROUP BY MaSP;
+
+        -- Chỉ hoàn kho khi thẻ kho chứng minh đủ số lượng đã xuất và chưa hoàn.
+        IF EXISTS (
+            SELECT 1
+            FROM @SoLuongNhapLai x
+            OUTER APPLY (
+                SELECT SUM(CASE WHEN k.LoaiBienDong = N'Xuất bán' THEN -k.SoLuongThayDoi ELSE 0 END) AS DaXuat,
+                       SUM(CASE WHEN k.LoaiBienDong = N'Hoàn trả' THEN k.SoLuongThayDoi ELSE 0 END) AS DaHoan
+                FROM dbo.LICH_SU_TON_KHO k
+                WHERE k.MaChungTu = @MaHD AND k.MaCN = @MaCN AND k.MaSP = x.MaSP
+                  AND k.LoaiBienDong IN (N'Xuất bán', N'Hoàn trả')
+            ) k
+            WHERE COALESCE(k.DaXuat, 0) <> x.SoLuong OR COALESCE(k.DaHoan, 0) <> 0
+        )
+            THROW 52015, N'Thẻ kho xuất bán hoặc hoàn trả không khớp hóa đơn cần hoàn tiền.', 1;
+
+        DECLARE @MaSP VARCHAR(20), @SoLuong INT;
+        DECLARE HoanKho CURSOR LOCAL FAST_FORWARD FOR
+            SELECT MaSP, SoLuong FROM @SoLuongNhapLai ORDER BY MaSP;
+        OPEN HoanKho;
+        FETCH NEXT FROM HoanKho INTO @MaSP, @SoLuong;
+        WHILE @@FETCH_STATUS = 0
+        BEGIN
+            EXEC dbo.usp_HoanTraTonKho
+                @MaCN = @MaCN, @MaSP = @MaSP, @SoLuongHoan = @SoLuong, @MaHD = @MaHD;
+            FETCH NEXT FROM HoanKho INTO @MaSP, @SoLuong;
+        END;
+        CLOSE HoanKho;
+        DEALLOCATE HoanKho;
+
+        UPDATE dk
+        SET TrangThai = N'Đã hủy'
+        FROM dbo.DANG_KY_GOI dk
+        JOIN @DangKy d ON d.MaDK = dk.MaDK
+        WHERE dk.TrangThai = N'Hoạt động';
 
         UPDATE dbo.HOA_DON
         SET TrangThai = N'Đã hoàn tiền'
