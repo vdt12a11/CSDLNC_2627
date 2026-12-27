@@ -1,0 +1,52 @@
+/* Hallmark-clean Umami Zen Design Tokens — FitLife Hub */
+:root {
+  /* Surfaces (Umami Zen Monochrome Neutral) */
+  --bg-canvas: #FFFFFF;
+  --bg-rail: #FAFAFA;
+  --bg-subtle: #F4F4F5;
+  --bg-active: #EBEBEF;
+
+  /* Ink & Structural Hairlines */
+  --ink-primary: #171717;
+  --ink-secondary: #525252;
+  --ink-muted: #737373;
+  --line-hairline: #E5E5E5;
+  --line-strong: #D4D4D4;
+
+  /* Primary Monochrome Action */
+  --btn-primary-bg: #171717;
+  --btn-primary-hover: #2E2E2E;
+  --btn-primary-ink: #FAFAFA;
+
+  /* Data & Operational Semantic Signals (strictly data-earned) */
+  --signal-ok: #059669;
+  --signal-ok-soft: #ECFDF5;
+  --signal-ok-ink: #047857;
+  --signal-ok-border: #A7F3D0;
+
+  --signal-data: #2563EB;
+  --signal-data-soft: #EFF6FF;
+  --signal-data-bar: rgba(37, 99, 235, 0.11);
+
+  --signal-warn: #D97706;
+  --signal-warn-soft: #FFFBEB;
+  --signal-warn-ink: #B45309;
+  --signal-warn-border: #FDE68A;
+
+  --signal-danger: #DC2626;
+  --signal-danger-soft: #FEF2F2;
+  --signal-danger-ink: #B91C1C;
+  --signal-danger-border: #FECACA;
+
+  /* Typography */
+  --font-display: 'Plus Jakarta Sans', 'Be Vietnam Pro', system-ui, sans-serif;
+  --font-body: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Radii & Grounded Contact Shadows */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --shadow-ground: 0 1px 2px rgba(23, 23, 23, 0.04);
+  --shadow-popover: 0 12px 32px rgba(23, 23, 23, 0.09), 0 1px 3px rgba(23, 23, 23, 0.05);
+}
