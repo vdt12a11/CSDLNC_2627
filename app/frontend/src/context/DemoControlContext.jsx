@@ -25,6 +25,7 @@ export function DemoControlProvider({ children }) {
   const [lastMetric, setLastMetric] = useState(null);
   const [metricHistory, setMetricHistory] = useState([]);
   const [toasts, setToasts] = useState([]);
+  const [memberBanner, setMemberBanner] = useState(null);
 
   const lastInitModeRef = useRef('');
 
@@ -53,7 +54,9 @@ export function DemoControlProvider({ children }) {
         (res.dbMode === 'old' ? 'FitLifeHub_BCNF_Old' : 'FitLifeHub_Physical_New'),
       timestamp: new Date().toLocaleTimeString('vi-VN', { hour12: false }),
     };
-    setLastMetric(entry);
+    if (entry.executionTimeMs > 0 || entry.httpStatus !== 403) {
+      setLastMetric(entry);
+    }
     setMetricHistory((prev) => [entry, ...prev].slice(0, 10));
   }, []);
 
@@ -152,6 +155,8 @@ export function DemoControlProvider({ children }) {
       toasts,
       pushToast,
       dismissToast,
+      memberBanner,
+      setMemberBanner,
     }),
     [
       dbMode,
@@ -170,6 +175,7 @@ export function DemoControlProvider({ children }) {
       toasts,
       pushToast,
       dismissToast,
+      memberBanner,
     ]
   );
 

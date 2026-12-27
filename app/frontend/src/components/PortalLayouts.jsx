@@ -9,7 +9,6 @@ import {
   Package,
   QrCode,
   ShieldAlert,
-  Terminal,
   UserSearch,
   Users,
 } from 'lucide-react';
@@ -77,82 +76,76 @@ export function AccessDeniedView({ title, requiredRoles = [], pingEndpoint = '/r
     }
   }
 
+  const requiredLabels = requiredRoles.map((rk) => ROLE_PROFILES[rk]?.label || rk).join(', ');
+
   return (
-    <div className="t-panel-reveal mx-auto max-w-2xl py-8">
+    <div className="t-panel-reveal mx-auto max-w-xl py-10">
       <div
         ref={boxRef}
         data-testid="access-denied-panel"
-        className={`t-error-shake ${shaking ? 'is-shaking' : ''} rounded-[var(--radius-lg)] border border-[var(--line-hairline)] bg-[var(--bg-canvas)] p-6`}
+        className={`t-error-shake ${shaking ? 'is-shaking' : ''} rounded-[var(--radius-lg)] border border-[var(--line-hairline)] bg-[var(--bg-canvas)]`}
       >
-        <div className="flex items-start gap-4">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--radius-md)] border border-[var(--signal-danger-border)] bg-[var(--signal-danger-soft)] text-[var(--signal-danger)]">
-            <ShieldAlert className="h-5 w-5" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="inline-flex items-center gap-1.5 rounded bg-[var(--signal-danger-soft)] px-2 py-0.5 font-mono text-[11px] font-medium text-[var(--signal-danger-ink)]">
-              HTTP 403 · Quyền truy cập bị giới hạn
+        <div className="p-6">
+          <div className="flex items-start gap-4">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--radius-md)] border border-[var(--signal-danger-border)] bg-[var(--signal-danger-soft)] text-[var(--signal-danger)]">
+              <ShieldAlert className="h-5 w-5" />
             </div>
-            <h2 className="mt-2 text-lg font-semibold text-[var(--ink-primary)]">
-              Tài khoản {currentRole.label} không có quyền mở {title}
-            </h2>
-            <p className="mt-1 text-[13px] text-[var(--ink-secondary)]">
-              Phiên hiện tại đang sử dụng quyền <code className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-xs">{currentRole.roleKey}</code> ({currentRole.account}).
-              Mục này chỉ dành cho:{' '}
-              <span className="font-medium text-[var(--ink-primary)]">
-                {requiredRoles.map((rk) => ROLE_PROFILES[rk]?.label || rk).join(', ')}
+            <div className="min-w-0 flex-1">
+              <span className="inline-flex items-center rounded bg-[var(--signal-danger-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--signal-danger-ink)]">
+                Quyền truy cập bị giới hạn
               </span>
-              .
-            </p>
-
-            <div className="mt-4">
-              <button
-                type="button"
-                data-testid="verify-backend-403-btn"
-                onClick={verifyBackend403}
-                disabled={probing}
-                className="t-btn inline-flex items-center gap-2 rounded-[var(--radius-md)] bg-[var(--btn-primary-bg)] px-3.5 py-2 text-xs font-medium text-[var(--btn-primary-ink)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-60 cursor-pointer"
+              <h2
+                className="mt-2 text-lg font-semibold text-[var(--ink-primary)]"
+                style={{ textWrap: 'balance' }}
               >
-                <Terminal className="h-3.5 w-3.5" />
-                <span>{probing ? 'Đang kiểm tra máy chủ...' : 'Xác minh chặn quyền trực tiếp từ API'}</span>
-              </button>
-            </div>
+                Tài khoản {currentRole.label} không có quyền truy cập {title}
+              </h2>
+              <p className="mt-1.5 text-[13px] leading-relaxed text-[var(--ink-secondary)]">
+                Phiên làm việc hiện tại thuộc vai trò <strong className="font-medium text-[var(--ink-primary)]">{currentRole.label}</strong> ({currentRole.account}). Chức năng này chỉ cấp phép cho <strong className="font-medium text-[var(--ink-primary)]">{requiredLabels}</strong>.
+              </p>
 
-            {probe && (
-              <div
-                data-testid="backend-403-response"
-                className="mt-4 rounded-[var(--radius-md)] border border-[var(--line-hairline)] bg-[var(--bg-rail)] p-3.5 font-mono text-[11px] text-[var(--ink-primary)]"
-              >
-                <div className="mb-1.5 flex items-center justify-between text-[var(--ink-muted)]">
-                  <span>Phản hồi từ máy chủ</span>
-                  <span className="font-semibold text-[var(--signal-danger-ink)]">HTTP {probe.httpStatus}</span>
-                </div>
-                <pre className="overflow-x-auto whitespace-pre-wrap leading-relaxed">
-                  {JSON.stringify(
-                    {
-                      success: probe.success,
-                      message: probe.message,
-                      dbMode: probe.dbMode,
-                      executionTimeMs: probe.executionTimeMs,
-                      data: probe.data,
-                    },
-                    null,
-                    2
-                  )}
-                </pre>
+              <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  data-testid="verify-backend-403-btn"
+                  onClick={verifyBackend403}
+                  disabled={probing}
+                  className="t-btn inline-flex items-center gap-2 rounded-[var(--radius-md)] bg-[var(--btn-primary-bg)] px-3.5 py-2 text-xs font-medium text-[var(--btn-primary-ink)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-60 cursor-pointer"
+                >
+                  <span>{probing ? 'Đang kiểm tra máy chủ...' : 'Kiểm tra phản hồi phân quyền'}</span>
+                </button>
               </div>
-            )}
+            </div>
           </div>
         </div>
+
+        {/* Dải phản hồi phẳng (không lồng card) */}
+        {probe && (
+          <div
+            data-testid="backend-403-response"
+            className="border-t border-[var(--line-hairline)] bg-[var(--bg-rail)] px-6 py-4 text-xs"
+          >
+            <div className="flex items-center justify-between">
+              <span className="font-medium text-[var(--ink-primary)]">Kết quả kiểm tra từ máy chủ</span>
+              <span className="rounded bg-[var(--signal-danger-soft)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--signal-danger-ink)]">
+                HTTP {probe.httpStatus}
+              </span>
+            </div>
+            <p className="mt-1.5 text-[var(--ink-secondary)]">
+              Máy chủ đã từ chối yêu cầu truy cập từ vai trò <strong className="text-[var(--ink-primary)]">{currentRole.label}</strong> ({currentRole.account}) — yêu cầu quyền <strong className="text-[var(--ink-primary)]">{requiredLabels}</strong>.
+            </p>
+          </div>
+        )}
       </div>
     </div>
   );
 }
 
 /* ============================================================================
-   1. PORTAL /user — FitLife Member App (Consumer UI, Topbar ngang, KHÔNG Sidebar)
+   1. PORTAL /user — FitLife Member App (Topbar ngang + Member Balance Pill)
    ============================================================================ */
 export function UserPortalLayout() {
-  const { setRoleKey, activeBranchId, setActiveBranchId, branches } = useDemoControl();
+  const { setRoleKey, activeBranchId, setActiveBranchId, branches, memberBanner } = useDemoControl();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -164,7 +157,6 @@ export function UserPortalLayout() {
 
   return (
     <div className="flex min-h-screen flex-col bg-[var(--bg-canvas)]">
-      {/* Sticky Topbar gọn kiểu App Hội viên */}
       <header className="sticky top-0 z-30 border-b border-[var(--line-hairline)] bg-[var(--bg-canvas)]/95 backdrop-blur-xs">
         <div className="mx-auto flex h-14 max-w-[1360px] items-center justify-between gap-4 px-5">
           <div className="flex items-center gap-4">
@@ -182,6 +174,20 @@ export function UserPortalLayout() {
           </div>
 
           <div className="flex items-center gap-2.5">
+            {/* Member Balance Pill theo đúng DESIGN.md */}
+            {memberBanner && (
+              <div
+                data-testid="user-balance-pill"
+                className="hidden items-center gap-2 rounded-full border border-[var(--line-hairline)] bg-[var(--bg-rail)] px-3 py-1 text-xs md:inline-flex"
+              >
+                <span className="font-medium text-[var(--ink-primary)]">{memberBanner.hoTen}</span>
+                <span className="text-[var(--line-strong)]">|</span>
+                <span className="font-semibold tabular-nums text-[var(--signal-ok-ink)]">
+                  Còn {memberBanner.soBuoiPTConLai} buổi PT
+                </span>
+              </div>
+            )}
+
             <select
               aria-label="Chọn chi nhánh tập"
               value={activeBranchId}
@@ -197,7 +203,7 @@ export function UserPortalLayout() {
 
             <Link
               to="/"
-              className="t-btn hidden items-center gap-1 rounded-[var(--radius-md)] border border-[var(--line-hairline)] px-2.5 py-1.5 text-xs text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)] md:inline-flex"
+              className="t-btn hidden items-center gap-1 rounded-[var(--radius-md)] border border-[var(--line-hairline)] px-2.5 py-1.5 text-xs text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)] sm:inline-flex"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               <span>Cổng khác</span>
@@ -214,11 +220,11 @@ export function UserPortalLayout() {
 }
 
 /* ============================================================================
-   2. PORTAL /staff — FitLife Staff Workspace (Quiet Umami Left Rail + Shift Switch)
+   2. PORTAL /staff — FitLife Staff Workspace (Sticky 100vh Umami Rail)
    ============================================================================ */
 export function StaffPortalLayout() {
   const { roleKey, setRoleKey, activeBranchId, setActiveBranchId, activeBranch, branches } = useDemoControl();
-  const [shift, setShift] = useState('reception'); // 'reception' (Role_LeTan) | 'trainer' (Role_HLV)
+  const [shift, setShift] = useState('reception');
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -240,15 +246,14 @@ export function StaffPortalLayout() {
   }
 
   return (
-    <div className="flex min-h-screen bg-[var(--bg-canvas)]">
-      {/* Umami Quiet Left Sidebar (232px) */}
-      <aside className="flex w-[232px] shrink-0 flex-col border-r border-[var(--line-hairline)] bg-[var(--bg-rail)]">
-        <div className="flex h-14 items-center border-b border-[var(--line-hairline)] px-4">
+    <div className="flex h-screen overflow-hidden bg-[var(--bg-canvas)]">
+      {/* Sticky 100vh Umami Quiet Left Sidebar */}
+      <aside className="sticky top-0 flex h-screen w-[232px] shrink-0 flex-col border-r border-[var(--line-hairline)] bg-[var(--bg-rail)]">
+        <div className="flex h-14 shrink-0 items-center border-b border-[var(--line-hairline)] px-4">
           <BrandMark subtitle={shift === 'trainer' ? 'Studio HLV' : 'Quầy chi nhánh'} />
         </div>
 
-        {/* Bộ chọn Chi nhánh đang trực */}
-        <div className="border-b border-[var(--line-hairline)] p-3">
+        <div className="shrink-0 border-b border-[var(--line-hairline)] p-3">
           <label className="mb-1 flex items-center gap-1 text-[11px] font-medium text-[var(--ink-muted)]">
             <Building2 className="h-3 w-3" />
             <span>Chi nhánh đang trực</span>
@@ -267,7 +272,6 @@ export function StaffPortalLayout() {
           </select>
         </div>
 
-        {/* Navigation links */}
         <nav aria-label="Điều hướng nhân viên" className="flex-1 overflow-y-auto px-2.5 py-3 space-y-4">
           {navGroups.map((group) => (
             <div key={group.section}>
@@ -300,8 +304,7 @@ export function StaffPortalLayout() {
           ))}
         </nav>
 
-        {/* Đáy Sidebar: Chuyển ca Lễ tân <-> HLV gọn gàng */}
-        <div className="border-t border-[var(--line-hairline)] p-3 space-y-2">
+        <div className="shrink-0 border-t border-[var(--line-hairline)] p-3 space-y-2">
           <div className="grid grid-cols-2 gap-1 rounded-[var(--radius-md)] border border-[var(--line-hairline)] bg-[var(--bg-subtle)] p-0.5 text-[11px]">
             <button
               type="button"
@@ -337,9 +340,9 @@ export function StaffPortalLayout() {
         </div>
       </aside>
 
-      {/* Main Content */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-[var(--line-hairline)] bg-[var(--bg-canvas)] px-6">
+      {/* Main Scrollable Workspace */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <header className="flex h-14 shrink-0 items-center justify-between border-b border-[var(--line-hairline)] bg-[var(--bg-canvas)] px-6">
           <div className="flex items-center gap-2 text-[13px] text-[var(--ink-muted)]">
             <span>{activeBranch ? `${activeBranch.MaCN} — ${activeBranch.TenCN}` : activeBranchId}</span>
             <span>/</span>
@@ -352,7 +355,7 @@ export function StaffPortalLayout() {
           </div>
         </header>
 
-        <main className="flex-1 p-6">
+        <main className="flex-1 overflow-y-auto p-6 pb-16">
           <Outlet context={{ portal: 'staff', shift }} />
         </main>
       </div>
@@ -361,11 +364,11 @@ export function StaffPortalLayout() {
 }
 
 /* ============================================================================
-   3. PORTAL /admin — FitLife Backoffice & HQ (Quiet Umami Rail + Scope Switch)
+   3. PORTAL /admin — FitLife Backoffice & HQ (Sticky 100vh Umami Rail)
    ============================================================================ */
 export function AdminPortalLayout() {
   const { roleKey, setRoleKey, activeBranchId, setActiveBranchId, activeBranch, branches } = useDemoControl();
-  const [scope, setScope] = useState('director'); // 'director' (Role_GiamDoc) | 'manager' (Role_QuanLyCN)
+  const [scope, setScope] = useState('director');
   const location = useLocation();
 
   useEffect(() => {
@@ -378,14 +381,14 @@ export function AdminPortalLayout() {
   const isAllowed = !currentItem?.requiredRoles || currentItem.requiredRoles.includes(effectiveRoleKey);
 
   return (
-    <div className="flex min-h-screen bg-[var(--bg-canvas)]">
-      {/* Umami Quiet Left Sidebar (232px) */}
-      <aside className="flex w-[232px] shrink-0 flex-col border-r border-[var(--line-hairline)] bg-[var(--bg-rail)]">
-        <div className="flex h-14 items-center border-b border-[var(--line-hairline)] px-4">
+    <div className="flex h-screen overflow-hidden bg-[var(--bg-canvas)]">
+      {/* Sticky 100vh Umami Quiet Left Sidebar — Đồng bộ active pill sáng dịu */}
+      <aside className="sticky top-0 flex h-screen w-[232px] shrink-0 flex-col border-r border-[var(--line-hairline)] bg-[var(--bg-rail)]">
+        <div className="flex h-14 shrink-0 items-center border-b border-[var(--line-hairline)] px-4">
           <BrandMark subtitle={scope === 'manager' ? 'Quản lý CN' : 'Trụ sở chính'} />
         </div>
 
-        <div className="border-b border-[var(--line-hairline)] p-3">
+        <div className="shrink-0 border-b border-[var(--line-hairline)] p-3">
           <label className="mb-1 flex items-center gap-1 text-[11px] font-medium text-[var(--ink-muted)]">
             <Building2 className="h-3 w-3" />
             <span>Chi nhánh đang xem</span>
@@ -422,7 +425,7 @@ export function AdminPortalLayout() {
                       className={({ isActive }) =>
                         `flex items-center justify-between gap-2 rounded-[var(--radius-md)] px-2.5 py-1.5 text-[13px] transition-colors duration-150 ${
                           isActive
-                            ? 'bg-[var(--btn-primary-bg)] font-medium text-[var(--btn-primary-ink)]'
+                            ? 'bg-[var(--bg-active)] font-semibold text-[var(--ink-primary)]'
                             : locked
                               ? 'text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)]'
                               : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]'
@@ -430,7 +433,7 @@ export function AdminPortalLayout() {
                       }
                     >
                       <span className="flex min-w-0 items-center gap-2.5">
-                        <Icon className="h-4 w-4 shrink-0 opacity-85" />
+                        <Icon className="h-4 w-4 shrink-0 opacity-80" />
                         <span className="truncate">{item.label}</span>
                       </span>
                       {locked && <Lock data-testid={`admin-lock-${item.id}`} className="h-3 w-3 shrink-0 opacity-70" />}
@@ -442,8 +445,7 @@ export function AdminPortalLayout() {
           ))}
         </nav>
 
-        {/* Đáy Sidebar: Chuyển phạm vi Giám đốc <-> Quản lý CN */}
-        <div className="border-t border-[var(--line-hairline)] p-3 space-y-2">
+        <div className="shrink-0 border-t border-[var(--line-hairline)] p-3 space-y-2">
           <div className="grid grid-cols-2 gap-1 rounded-[var(--radius-md)] border border-[var(--line-hairline)] bg-[var(--bg-subtle)] p-0.5 text-[11px]">
             <button
               type="button"
@@ -479,9 +481,9 @@ export function AdminPortalLayout() {
         </div>
       </aside>
 
-      {/* Main Content */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-[var(--line-hairline)] bg-[var(--bg-canvas)] px-6">
+      {/* Single 100vh Main Workspace */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <header className="flex h-14 shrink-0 items-center justify-between border-b border-[var(--line-hairline)] bg-[var(--bg-canvas)] px-6">
           <div className="flex items-center gap-2 text-[13px] text-[var(--ink-muted)]">
             <span>{scope === 'manager' ? (activeBranch?.TenCN || activeBranchId) : 'Toàn chuỗi 12 chi nhánh'}</span>
             <span>/</span>
@@ -494,7 +496,7 @@ export function AdminPortalLayout() {
           </div>
         </header>
 
-        <main className="flex-1 p-6">
+        <main className="flex-1 overflow-y-auto p-6 pb-16">
           {isAllowed ? (
             <Outlet context={{ portal: 'admin', scope }} />
           ) : (

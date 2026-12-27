@@ -134,7 +134,7 @@ export default function PortalLauncherPage() {
                     {p.description}
                   </p>
 
-                  <div className="mt-4 flex-1 divide-y divide-[var(--line-hairline)] rounded-[var(--radius-md)] border border-[var(--line-hairline)] bg-[var(--bg-rail)] px-3 text-xs">
+                  <div className="mt-4 flex-1 divide-y divide-[var(--line-hairline)] border-y border-[var(--line-hairline)] text-xs">
                     {p.rows.map((r) => (
                       <div key={r.label} className="flex items-center justify-between gap-3 py-2">
                         <span className="text-[var(--ink-muted)]">{r.label}</span>
@@ -202,8 +202,8 @@ export default function PortalLauncherPage() {
             <div className="flex items-center gap-3 bg-[var(--bg-rail)] px-4 py-3">
               <ShieldCheck className="h-4 w-4 text-[var(--ink-muted)]" />
               <div>
-                <div className="text-[11px] text-[var(--ink-muted)]">Phân quyền SQL</div>
-                <div className="text-sm font-semibold text-[var(--ink-primary)]">5 vai trò theo cổng</div>
+                <div className="text-[11px] text-[var(--ink-muted)]">Phân quyền cổng</div>
+                <div className="text-sm font-semibold text-[var(--ink-primary)]">5 vai trò vận hành</div>
               </div>
             </div>
           </div>

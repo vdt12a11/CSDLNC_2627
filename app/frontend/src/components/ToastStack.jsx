@@ -8,7 +8,7 @@ export default function ToastStack() {
   return (
     <div
       aria-live="polite"
-      className="fixed top-4 right-4 z-50 flex w-96 max-w-[calc(100vw-2rem)] flex-col gap-2 pointer-events-none"
+      className="fixed right-4 bottom-16 z-50 flex w-96 max-w-[calc(100vw-2rem)] flex-col gap-2 pointer-events-none"
     >
       {toasts.map((t) => {
         const tone =
