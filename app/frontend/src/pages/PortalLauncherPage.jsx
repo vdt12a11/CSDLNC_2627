@@ -73,19 +73,19 @@ export default function PortalLauncherPage() {
   ];
 
   return (
-    <div className="flex min-h-screen flex-col bg-[var(--bg-canvas)]">
-      {/* Umami Top Bar */}
-      <header className="border-b border-[var(--line-hairline)] bg-[var(--bg-canvas)]">
-        <div className="mx-auto flex h-14 max-w-[1200px] items-center justify-between px-6">
+    <div className="flex min-h-screen flex-col bg-[var(--surface-raised)]">
+      {/* Umami Floating Top Bar */}
+      <header className="px-4 pt-3">
+        <div className="mx-auto flex h-14 max-w-[1200px] items-center justify-between rounded-[var(--radius-lg)] border border-[var(--line-hairline)] bg-[var(--surface-base)] px-5 shadow-[var(--shadow-ground)]">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-7 w-7 items-center justify-center rounded-[6px] bg-[var(--ink-primary)] text-[13px] font-bold text-white">
+            <div className="flex h-7 w-7 items-center justify-center rounded-[6px] bg-[var(--primary)] text-[13px] font-bold text-white">
               F
             </div>
             <span className="text-sm font-bold tracking-tight text-[var(--ink-primary)]">FitLife Hub</span>
           </div>
 
           <div className="flex items-center gap-4 text-xs text-[var(--ink-secondary)]">
-            <span className="inline-flex items-center gap-1.5">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--signal-ok-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--signal-ok-ink)]">
               <span className="h-2 w-2 rounded-full bg-[var(--signal-ok)]" />
               <span>{overview ? `${overview.activeBranches} chi nhánh đang hoạt động` : '12 chi nhánh TP.HCM'}</span>
             </span>
@@ -96,24 +96,24 @@ export default function PortalLauncherPage() {
       {/* Main Content */}
       <main className="mx-auto flex w-full max-w-[1200px] flex-1 flex-col justify-center px-6 py-10">
         <div className="t-panel-reveal">
-          <div className="max-w-2xl">
-            <h1 className="text-2xl font-semibold text-[var(--ink-primary)] sm:text-3xl">
+          <div className="max-w-2xl border-b border-[var(--line-hairline)] pb-5">
+            <h1 className="text-2xl font-bold tracking-tight text-[var(--ink-primary)] sm:text-[28px]">
               Chọn cổng làm việc FitLife Hub
             </h1>
-            <p className="mt-2 text-sm text-[var(--ink-secondary)]">
+            <p className="mt-1.5 text-sm text-[var(--ink-secondary)]">
               Mỗi đường dẫn hoạt động như một ứng dụng độc lập theo đúng vai trò sử dụng — bạn có thể mở song song nhiều tab trình duyệt để vận hành đồng thời.
             </p>
           </div>
 
           {/* 3-Portal Grid */}
-          <div className="mt-7 grid grid-cols-1 gap-5 lg:grid-cols-3">
+          <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-3">
             {portals.map((p) => {
               const Icon = p.icon;
               return (
                 <div
                   key={p.id}
                   data-testid={`portal-card-${p.id}`}
-                  className="flex flex-col rounded-[var(--radius-lg)] border border-[var(--line-hairline)] bg-[var(--bg-canvas)] p-5 shadow-[var(--shadow-ground)] transition-colors hover:border-[var(--line-strong)]"
+                  className="flex flex-col rounded-[var(--radius-lg)] border border-[var(--line-hairline)] bg-[var(--surface-base)] p-6 shadow-[var(--shadow-ground)] transition-colors hover:border-[var(--line-strong)]"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-center gap-3">
@@ -170,40 +170,40 @@ export default function PortalLauncherPage() {
             })}
           </div>
 
-          {/* Dải số liệu vận hành gọn phía dưới */}
-          <div className="mt-6 grid grid-cols-2 gap-px overflow-hidden rounded-[var(--radius-lg)] border border-[var(--line-hairline)] bg-[var(--line-hairline)] sm:grid-cols-4">
-            <div className="flex items-center gap-3 bg-[var(--bg-rail)] px-4 py-3">
-              <Building2 className="h-4 w-4 text-[var(--ink-muted)]" />
+          {/* Separate Umami MetricCards */}
+          <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="flex items-center gap-3 rounded-[var(--radius-lg)] border border-[var(--line-hairline)] bg-[var(--surface-base)] px-5 py-4 shadow-[var(--shadow-ground)]">
+              <Building2 className="h-4 w-4 text-[var(--primary)]" />
               <div>
-                <div className="text-[11px] text-[var(--ink-muted)]">Chi nhánh</div>
-                <div className="text-sm font-semibold tabular-nums text-[var(--ink-primary)]">
+                <div className="text-xs font-medium text-[var(--ink-muted)]">Chi nhánh</div>
+                <div className="text-lg font-bold tabular-nums text-[var(--ink-primary)]">
                   {overview ? `${overview.activeBranches} cơ sở` : '12 cơ sở'}
                 </div>
               </div>
             </div>
-            <div className="flex items-center gap-3 bg-[var(--bg-rail)] px-4 py-3">
-              <Users className="h-4 w-4 text-[var(--ink-muted)]" />
+            <div className="flex items-center gap-3 rounded-[var(--radius-lg)] border border-[var(--line-hairline)] bg-[var(--surface-base)] px-5 py-4 shadow-[var(--shadow-ground)]">
+              <Users className="h-4 w-4 text-[var(--primary)]" />
               <div>
-                <div className="text-[11px] text-[var(--ink-muted)]">Hội viên hệ thống</div>
-                <div className="text-sm font-semibold tabular-nums text-[var(--ink-primary)]">
+                <div className="text-xs font-medium text-[var(--ink-muted)]">Hội viên hệ thống</div>
+                <div className="text-lg font-bold tabular-nums text-[var(--ink-primary)]">
                   {overview ? Number(overview.totalMembers).toLocaleString('vi-VN') : '80.000'}
                 </div>
               </div>
             </div>
-            <div className="flex items-center gap-3 bg-[var(--bg-rail)] px-4 py-3">
-              <Calendar className="h-4 w-4 text-[var(--ink-muted)]" />
+            <div className="flex items-center gap-3 rounded-[var(--radius-lg)] border border-[var(--line-hairline)] bg-[var(--surface-base)] px-5 py-4 shadow-[var(--shadow-ground)]">
+              <Calendar className="h-4 w-4 text-[var(--primary)]" />
               <div>
-                <div className="text-[11px] text-[var(--ink-muted)]">Lịch tập PT</div>
-                <div className="text-sm font-semibold tabular-nums text-[var(--ink-primary)]">
+                <div className="text-xs font-medium text-[var(--ink-muted)]">Lịch tập PT</div>
+                <div className="text-lg font-bold tabular-nums text-[var(--ink-primary)]">
                   {overview ? Number(overview.totalPtSessions).toLocaleString('vi-VN') : '102.303'}
                 </div>
               </div>
             </div>
-            <div className="flex items-center gap-3 bg-[var(--bg-rail)] px-4 py-3">
-              <ShieldCheck className="h-4 w-4 text-[var(--ink-muted)]" />
+            <div className="flex items-center gap-3 rounded-[var(--radius-lg)] border border-[var(--line-hairline)] bg-[var(--surface-base)] px-5 py-4 shadow-[var(--shadow-ground)]">
+              <ShieldCheck className="h-4 w-4 text-[var(--signal-ok)]" />
               <div>
-                <div className="text-[11px] text-[var(--ink-muted)]">Phân quyền cổng</div>
-                <div className="text-sm font-semibold text-[var(--ink-primary)]">5 vai trò vận hành</div>
+                <div className="text-xs font-medium text-[var(--ink-muted)]">Phân quyền cổng</div>
+                <div className="text-lg font-bold text-[var(--ink-primary)]">5 vai trò</div>
               </div>
             </div>
           </div>
