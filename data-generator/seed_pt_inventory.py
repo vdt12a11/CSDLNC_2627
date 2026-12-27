@@ -652,21 +652,17 @@ DELETE FROM dbo.TON_KHO;
             dn_cols = [("MaDonNhap", "VARCHAR(20)"), ("MaCN", "VARCHAR(20)"), ("MaSP", "VARCHAR(20)"), ("SoLuong", "INT"), ("DonGia", "DECIMAL(18,2)"), ("NgayNhap", "DATETIME2(0)"), ("MaNVNhap", "VARCHAR(20)"), ("GhiChu", "NVARCHAR(255)")]
             dn_rows = imports
         else:
-            dn_cols = [("MaDonNhap", "VARCHAR(20)"), ("MaCN", "VARCHAR(20)"), ("MaSP", "VARCHAR(20)"), ("SoLuong", "INT"), ("DonGia", "DECIMAL(18,2)")]
-            dn_rows = [r[:5] for r in imports]
+            dn_cols = [("MaDonNhap", "VARCHAR(20)"), ("MaCN", "VARCHAR(20)"), ("MaSP", "VARCHAR(20)"), ("SoLuong", "INT"), ("DonGia", "DECIMAL(18,2)"), ("NgayNhap", "DATETIME2(0)"), ("MaNVNhap", "VARCHAR(20)")]
+            dn_rows = [r[:7] for r in imports]
         parts.append(sql_gzip_insert("DON_NHAP_HANG", dn_cols, dn_rows))
 
-        # 7. Seed LICH_SU_TON_KHO (khop 100% retail_sales.csv neu co)
-        if is_physical:
-            lstk_cols = [
-                ("MaCN", "VARCHAR(20)"), ("MaSP", "VARCHAR(20)"), ("ThoiDiem", "DATETIME2(0)"),
-                ("LoaiBienDong", "NVARCHAR(20)"), ("SoLuongThayDoi", "INT"), ("SoLuongSauBienDong", "INT"),
-                ("MaChungTu", "VARCHAR(30)"), ("MaNVThucHien", "VARCHAR(20)"), ("LyDo", "NVARCHAR(255)")
-            ]
-            lstk_rows = cardex
-        else:
-            lstk_cols = [("MaCN", "VARCHAR(20)"), ("MaSP", "VARCHAR(20)"), ("SoLuongHienTai", "INT")]
-            lstk_rows = [(r[0], r[1], r[5]) for r in cardex]
+        # 7. Seed LICH_SU_TON_KHO (khop 100% retail_sales.csv neu co - du 10 cot Cardex theo Bcgd 1 v1.2)
+        lstk_cols = [
+            ("MaCN", "VARCHAR(20)"), ("MaSP", "VARCHAR(20)"), ("ThoiDiem", "DATETIME2(0)"),
+            ("LoaiBienDong", "NVARCHAR(20)"), ("SoLuongThayDoi", "INT"), ("SoLuongSauBienDong", "INT"),
+            ("MaChungTu", "VARCHAR(30)"), ("MaNVThucHien", "VARCHAR(20)"), ("LyDo", "NVARCHAR(255)")
+        ]
+        lstk_rows = cardex
         parts.append(sql_gzip_insert("LICH_SU_TON_KHO", lstk_cols, lstk_rows))
 
     if mode in ("all", "pt"):
@@ -693,8 +689,12 @@ END;
             ]
             lh_rows = bookings
         else:
-            lh_cols = [("MaHLV", "VARCHAR(20)"), ("MaCN", "VARCHAR(20)"), ("MaDK", "VARCHAR(20)"), ("BatDau", "DATETIME2(0)"), ("KetThuc", "DATETIME2(0)"), ("TrangThai", "NVARCHAR(20)")]
-            lh_rows = [(r[1], r[2], r[3], r[4], r[5], r[6]) for r in bookings]
+            lh_cols = [
+                ("MaHLV", "VARCHAR(20)"), ("MaCN", "VARCHAR(20)"), ("MaDK", "VARCHAR(20)"),
+                ("BatDau", "DATETIME2(0)"), ("KetThuc", "DATETIME2(0)"), ("TrangThai", "NVARCHAR(20)"),
+                ("DiemDanhGia", "TINYINT"), ("NhanXetHV", "NVARCHAR(255)")
+            ]
+            lh_rows = [(r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8]) for r in bookings]
         parts.append(sql_gzip_insert("LICH_HEN_PT", lh_cols, lh_rows))
 
         # 9. Dong bo lai DANG_KY_GOI.SoBuoiPTConLai theo RB24 tren ca Physical_New & BCNF_Old
