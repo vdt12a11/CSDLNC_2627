@@ -145,8 +145,73 @@ GO
 
 -- ============================================================================
 -- [SLICE 2 - TUAN] CHI MUC LICH_HEN_PT, LICH_SU_TON_KHO, TON_KHO
--- (Placeholder cho Tuan bo sung - KB03, KB04, KB05)
+-- Pham vi: KB03 (Vong doi Lich PT & VD2 Chong Overbooking), KB04 (Danh muc & Ton kho),
+--          KB05 (Nhap/Dieu chinh kho & Tra cuu The kho Cardex), ho tro VD1 & VD5.
+--
+-- Sang loc theo 10 Quy tac Wish-list (Slide Chap09 trang 62-65):
+--   - Loai bo index phu tren 4 bang danh muc nho < 200 dong (LOAI_DICH_VU: 6,
+--     LOAI_SAN_PHAM: 8, GOI_DICH_VU: 30, SAN_PHAM_BAN_LE: 150) -> QT 1.
+--   - Loai bo index phu tren TON_KHO (1.800 dong ~14 trang 8KB, da Seek theo
+--     PK_TON_KHO (MaCN, MaSP) va SoLuong bi UPDATE lien tuc) & DON_NHAP_HANG
+--     (3.300 dong, tan suat doc thap 12-30 lan/ngay) -> QT 1, 4, 8.
+--   - Khong dua Clustered PK (MaLich / MaLSTK) vao INCLUDE vi SQL Server tu luu o tang la.
 -- ============================================================================
+
+-- 1. Chi muc LICH_HEN_PT (~102.300 dong; PK_LICH_HEN_PT Clustered tren MaLich)
+IF OBJECT_ID(N'dbo.LICH_HEN_PT', N'U') IS NOT NULL
+BEGIN
+    -- #6 (QT 3, 4, 7): VD2 Chong Overbooking & KB03 Xem khung gio trong cua HLV
+    -- Filtered Index loai bo cac dong N'Hủy', Index Seek 0 Key Lookup
+    IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.LICH_HEN_PT') AND name = N'IX_LICH_HEN_PT_HLV_Active')
+    BEGIN
+        CREATE NONCLUSTERED INDEX IX_LICH_HEN_PT_HLV_Active
+        ON dbo.LICH_HEN_PT (MaHLV, BatDau, KetThuc)
+        INCLUDE (MaHV, MaCN, TrangThai)
+        WHERE TrangThai IN (N'Đã đặt', N'Đã hoàn thành');
+    END;
+
+    -- #7 (QT 3, 4, 5b): KB03 Hoi vien xem lich tap PT & danh gia (0 Sort, 0 Key Lookup)
+    IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.LICH_HEN_PT') AND name = N'IX_LICH_HEN_PT_HV_BatDau')
+    BEGIN
+        CREATE NONCLUSTERED INDEX IX_LICH_HEN_PT_HV_BatDau
+        ON dbo.LICH_HEN_PT (MaHV, BatDau DESC)
+        INCLUDE (MaHLV, MaCN, MaDK, KetThuc, TrangThai, DiemDanhGia);
+    END;
+
+    -- #8 (QT 3, 5a, 7): Ho tro VD1 (usp_CheckIn_QuetThe & Trigger Check-in kiem tra
+    -- lich PT N'Đã đặt' trong ngay khi SoBuoiPTConLai = 0; Filtered ~5% dong)
+    IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.LICH_HEN_PT') AND name = N'IX_LICH_HEN_PT_DK_Booked')
+    BEGIN
+        CREATE NONCLUSTERED INDEX IX_LICH_HEN_PT_DK_Booked
+        ON dbo.LICH_HEN_PT (MaDK, BatDau)
+        WHERE TrangThai = N'Đã đặt';
+    END;
+
+    -- #9 (QT 3, 6, 7): Ho tro VD5 / KB07 (usp_TinhHoaHongVaHieuSuatPT tinh hoa hong
+    -- Snapshot & diem danh gia trung binh HLV theo thang va chi nhanh)
+    IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.LICH_HEN_PT') AND name = N'IX_LICH_HEN_PT_Completed_Commission')
+    BEGIN
+        CREATE NONCLUSTERED INDEX IX_LICH_HEN_PT_Completed_Commission
+        ON dbo.LICH_HEN_PT (BatDau, MaCN, MaHLV)
+        INCLUDE (DonGiaHoaHongSnapshot, DiemDanhGia, MaCongTacSnapshot)
+        WHERE TrangThai = N'Đã hoàn thành';
+    END;
+END;
+GO
+
+-- 2. Chi muc LICH_SU_TON_KHO (~84.300 dong; PK_LICH_SU_TON_KHO Clustered tren MaLSTK)
+IF OBJECT_ID(N'dbo.LICH_SU_TON_KHO', N'U') IS NOT NULL
+BEGIN
+    -- #10 (QT 3, 4, 5b, 7): KB05 Tra cuu the kho (Cardex) theo chi nhanh + san pham
+    -- sap moi nhat -> Covering Index Seek, 0 Sort, 0 Key Lookup
+    IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.LICH_SU_TON_KHO') AND name = N'IX_LSTK_CN_SP_ThoiDiem')
+    BEGIN
+        CREATE NONCLUSTERED INDEX IX_LSTK_CN_SP_ThoiDiem
+        ON dbo.LICH_SU_TON_KHO (MaCN, MaSP, ThoiDiem DESC)
+        INCLUDE (LoaiBienDong, SoLuongThayDoi, SoLuongSauBienDong, MaChungTu, MaNVThucHien);
+    END;
+END;
+GO
 
 
 -- ============================================================================
