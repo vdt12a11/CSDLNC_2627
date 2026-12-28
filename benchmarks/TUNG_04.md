@@ -12,10 +12,14 @@ Quy mô dữ liệu thực nghiệm đồng nhất trên `FitLifeHub_BCNF_Old` v
 | Truy vấn | Nghiệp vụ kiểm chứng | Mức 1 (`BCNF_Old`) Reads (`CPU/El ms`) | Mức 2 (`Physical_New` tắt NC Index) Reads (`CPU/El ms`) | Mức 3 (`Physical_New` bật đủ Index + Partition) Reads (`CPU/El ms`) | Mức giảm Reads (`M1 → M3`) |
 | :--- | :--- | ---: | ---: | ---: | ---: |
 | **`KB01-Q1`** | Xác thực quyền Check-in QR (`HV000001`, `CN01`) | `4.286` (`47 / 31 ms`) | `21` (`0 / 0 ms`) | **`13`** (**`0 / 0 ms`**) | **`-99,70%`** |
-| **`KB02-Q1`** | Lịch sử 20 lượt vào/ra gần nhất của 1 hội viên | `3.525` (`31 / 35 ms`) | `3.931` (`31 / 75 ms`) | **`42`** (**`0 / 0 ms`**) | **`-98,81%`** *(CHECK_IN: `-99,65%`)* |
+| **`KB02-Q1`** | Lịch sử 20 lượt vào/ra gần nhất của 1 hội viên *(đủ `c.TenCua`)* | `3.525` (`31 / 36 ms`) | `3.960` (`47 / 46 ms`) | **`72`** (**`0 / 0 ms`** *warm*) | **`-97,96%`** *(CHECK_IN: `3.465 → 12`)* |
 | **`KB02-Q2`** | Danh sách đang Check-in + Partition Elimination Q1/2026 | `7.485` (`63 / 67 ms`) | `286` (`0 / 2 ms`) | **`286`** (**`0 / 2 ms`**) | **`-96,18%`** *(Q1/2026: `3.465 → 206`)* |
 | **`KB09-Q1`** | Báo cáo Tỷ lệ lấp đầy 7 ngày (`CN01`) | `3.469` (`62 / 59 ms`) | `20` (`0 / 7 ms`) | **`20`** (**`16 / 1 ms`**) | **`-99,42%`** |
-| **TỔNG** | **Toàn bộ 4 truy vấn đọc (`KB01, KB02, KB09`)** | **`18.765`** (`203 / 192 ms`) | **`4.258`** (`31 / 84 ms`) | **`361`** (**`16 / 3 ms`**) | **`-98,08%`** *(Time: `192 → 3 ms`)* |
+| **TỔNG** | **Toàn bộ 4 truy vấn đọc (`KB01, KB02, KB09`)** | **`18.765`** (`203 / 192 ms`) | **`4.287`** (`47 / 55 ms`) | **`391`** (**`16 / 3 ms`** *warm*) | **`-97,92%`** *(Time: `192 → 3 ms`)* |
+
+> **Lưu ý kỹ thuật từ kết quả đo:**
+> - **`KB01-Q1` ở Mức 2 (`21` reads):** Do mẫu `HV000001` nằm ngay các trang đầu của `PK_DANG_KY_GOI` nên `SELECT TOP 1` dừng sớm ngay trang đầu. Nếu gặp hội viên ở giữa/cuối bảng, Mức 2 phải quét tới `~444` trang trong khi Mức 3 (`IX_DANG_KY_GOI_HV_Active`) vẫn giữ ổn định `~13` trang.
+> - **`KB02-Q1` ở Mức 3 (`72` reads):** Đã đồng nhất cột `c.TenCua` (JOIN `CUA_KIEM_SOAT`) với Mức 1. `IX_CHECK_IN_HV_ThoiGianVao` là **Aligned Partitioned Index** (phân vùng theo `ThoiGianVao`), nên khi xem lịch sử toàn thời gian (không lọc `ThoiGianVao`), SQL Server `Index Seek` qua 7 phân vùng (`0 Key Lookup`) rồi `Sort` nhẹ `15` dòng để gộp kết quả theo `ThoiGianVao DESC`.
 
 ---
 

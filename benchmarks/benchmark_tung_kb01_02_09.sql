@@ -75,6 +75,33 @@ SELECT @Warmup = COUNT_BIG(*) FROM FitLifeHub_Physical_New.dbo.DANG_KY_GOI;
 SELECT @Warmup = COUNT_BIG(*) FROM FitLifeHub_Physical_New.dbo.THONG_KE_LAP_DAY_KHUNG_GIO;
 GO
 
+-- Chon 1 mau chung duy nhat (@MaHV, @MaCN, @MaCua) hop le cho ca 4 phan (quet theo PK_HOI_VIEN de dung tuc thi)
+DROP TABLE IF EXISTS ##BenchSample;
+SELECT TOP 1
+    hv.MaHV,
+    x.MaCN,
+    x.MaCua
+INTO ##BenchSample
+FROM FitLifeHub_Physical_New.dbo.HOI_VIEN hv
+CROSS APPLY (
+    SELECT TOP 1 c.MaCN, c.MaCua
+    FROM FitLifeHub_Physical_New.dbo.DANG_KY_GOI dk
+    JOIN FitLifeHub_Physical_New.dbo.DICH_VU_CHI_NHANH dvcn ON dvcn.MaLoaiDV = dk.MaLoaiDV
+    JOIN FitLifeHub_Physical_New.dbo.CUA_KIEM_SOAT c      ON c.MaCN = dvcn.MaCN
+    WHERE dk.MaHV = hv.MaHV
+      AND dk.TrangThai = N'Hoạt động'
+      AND '2026-12-16' BETWEEN dk.NgayBatDau AND dk.NgayKetThuc
+      AND (dk.SoBuoiPTConLai IS NULL OR dk.SoBuoiPTConLai > 0)
+      AND dvcn.TuLuc <= '2026-12-16T18:00:00'
+      AND (dvcn.DenLuc IS NULL OR '2026-12-16T18:00:00' < dvcn.DenLuc)
+      AND c.TrangThai = N'Hoạt động'
+    ORDER BY c.MaCN, c.MaCua
+) x
+WHERE hv.TrangThai = N'Hoạt động'
+  AND NOT EXISTS (SELECT 1 FROM FitLifeHub_Physical_New.dbo.LUOT_CHECK_IN_DANG_MO lm WHERE lm.MaHV = hv.MaHV)
+ORDER BY hv.MaHV;
+GO
+
 
 -- ============================================================================
 -- PHAN 1: MUC 1 - BASELINE BCNF GOC (FitLifeHub_BCNF_Old)
@@ -94,18 +121,8 @@ DECLARE @MaCua VARCHAR(20) = 'CUA001';
 DECLARE @NgayVao DATE = '2026-12-16';
 DECLARE @Now DATETIME2(0) = '2026-12-16T18:00:00';
 
--- Dam bao mau @MaHV ton tai va hop le tren ca 2 DB
-SELECT TOP 1 @MaHV = hv.MaHV, @MaCN = c.MaCN, @MaCua = c.MaCua
-FROM FitLifeHub_Physical_New.dbo.DANG_KY_GOI dk
-JOIN FitLifeHub_Physical_New.dbo.HOI_VIEN hv ON hv.MaHV = dk.MaHV
-JOIN FitLifeHub_Physical_New.dbo.DICH_VU_CHI_NHANH dvcn ON dvcn.MaLoaiDV = dk.MaLoaiDV
-JOIN FitLifeHub_Physical_New.dbo.CUA_KIEM_SOAT c ON c.MaCN = dvcn.MaCN
-WHERE hv.TrangThai = N'Hoạt động'
-  AND dk.TrangThai = N'Hoạt động'
-  AND @NgayVao BETWEEN dk.NgayBatDau AND dk.NgayKetThuc
-  AND (dk.SoBuoiPTConLai IS NULL OR dk.SoBuoiPTConLai > 0)
-  AND c.TrangThai = N'Hoạt động'
-  AND NOT EXISTS (SELECT 1 FROM FitLifeHub_Physical_New.dbo.LUOT_CHECK_IN_DANG_MO lm WHERE lm.MaHV = dk.MaHV);
+IF OBJECT_ID('tempdb..##BenchSample') IS NOT NULL
+    SELECT @MaHV = MaHV, @MaCN = MaCN, @MaCua = MaCua FROM ##BenchSample;
 
 SET STATISTICS IO ON;
 SET STATISTICS TIME ON;
@@ -230,6 +247,9 @@ DECLARE @MaCN VARCHAR(20) = 'CN01';
 DECLARE @NgayVao DATE = '2026-12-16';
 DECLARE @Now DATETIME2(0) = '2026-12-16T18:00:00';
 
+IF OBJECT_ID('tempdb..##BenchSample') IS NOT NULL
+    SELECT @MaHV = MaHV, @MaCN = MaCN FROM ##BenchSample;
+
 SET STATISTICS IO ON;
 SET STATISTICS TIME ON;
 
@@ -246,8 +266,9 @@ WHERE hv.MaHV = @MaHV
   AND NOT EXISTS (SELECT 1 FROM dbo.LUOT_CHECK_IN_DANG_MO lm WHERE lm.MaHV = @MaHV);
 
 PRINT N'--- [MUC 2] KB02-Q1 (NEW - Khong NC Index): Lich su 20 luot cua 1 HV ---';
-SELECT TOP 20 ci.MaCheckIn, ci.MaHV, ci.MaCN, cn.TenCN, ci.MaCua, ci.ThoiGianVao, ci.ThoiGianRa
+SELECT TOP 20 ci.MaCheckIn, ci.MaHV, ci.MaCN, cn.TenCN, ci.MaCua, c.TenCua, ci.ThoiGianVao, ci.ThoiGianRa
 FROM dbo.CHECK_IN ci
+JOIN dbo.CUA_KIEM_SOAT c ON c.MaCua = ci.MaCua
 JOIN dbo.CHI_NHANH cn ON cn.MaCN = ci.MaCN
 WHERE ci.MaHV = @MaHV
 ORDER BY ci.ThoiGianVao DESC;
@@ -295,6 +316,9 @@ DECLARE @MaCN VARCHAR(20) = 'CN01';
 DECLARE @NgayVao DATE = '2026-12-16';
 DECLARE @Now DATETIME2(0) = '2026-12-16T18:00:00';
 
+IF OBJECT_ID('tempdb..##BenchSample') IS NOT NULL
+    SELECT @MaHV = MaHV, @MaCN = MaCN FROM ##BenchSample;
+
 SET STATISTICS IO ON;
 SET STATISTICS TIME ON;
 
@@ -316,11 +340,12 @@ WHERE hv.MaHV = @MaHV
 
 -- ----------------------------------------------------------------------------
 -- [CHUP ANH SSMS: KB02_Q1_M3_After.png]
--- KB02-Q1 (MUC 3 - NEW): Index Seek IX_CHECK_IN_HV_ThoiGianVao (0 Sort, 0 Lookup)
+-- KB02-Q1 (MUC 3 - NEW): Index Seek IX_CHECK_IN_HV_ThoiGianVao (0 Key Lookup; Sort nhe 15 dong do gop ket qua tu 7 phan vung)
 -- ----------------------------------------------------------------------------
 PRINT N'--- [MUC 3] KB02-Q1: Lich su 20 luot cua 1 HV ---';
-SELECT TOP 20 ci.MaCheckIn, ci.MaHV, ci.MaCN, cn.TenCN, ci.MaCua, ci.ThoiGianVao, ci.ThoiGianRa
+SELECT TOP 20 ci.MaCheckIn, ci.MaHV, ci.MaCN, cn.TenCN, ci.MaCua, c.TenCua, ci.ThoiGianVao, ci.ThoiGianRa
 FROM dbo.CHECK_IN ci
+JOIN dbo.CUA_KIEM_SOAT c ON c.MaCua = ci.MaCua
 JOIN dbo.CHI_NHANH cn ON cn.MaCN = ci.MaCN
 WHERE ci.MaHV = @MaHV
 ORDER BY ci.ThoiGianVao DESC;
@@ -377,12 +402,16 @@ GO
 -- 4.1. Muc 1 (FitLifeHub_BCNF_Old)
 USE FitLifeHub_BCNF_Old;
 GO
+DECLARE @MaHV VARCHAR(20) = 'HV000001';
+DECLARE @MaCua VARCHAR(20) = 'CUA001';
+IF OBJECT_ID('tempdb..##BenchSample') IS NOT NULL
+    SELECT @MaHV = MaHV, @MaCua = MaCua FROM ##BenchSample;
 DECLARE @MaxIdOld BIGINT = ISNULL((SELECT MAX(MaCheckIn) FROM dbo.CHECK_IN), 0);
 SET STATISTICS IO ON;
 SET STATISTICS TIME ON;
 BEGIN TRAN;
     INSERT INTO dbo.CHECK_IN (MaHV, MaCua, ThoiGianVao, ThoiGianRa)
-    VALUES ('HV000001', 'CUA001', '2026-12-16T18:00:00', NULL);
+    VALUES (@MaHV, @MaCua, '2026-12-16T18:00:00', NULL);
     UPDATE dbo.CHECK_IN SET ThoiGianRa = '2026-12-16T19:00:00' WHERE MaCheckIn = SCOPE_IDENTITY();
 ROLLBACK TRAN;
 SET STATISTICS IO OFF;
@@ -393,19 +422,24 @@ GO
 -- 4.2. Muc 3 (FitLifeHub_Physical_New - Goi truc tiep usp_CheckIn_QuetThe & usp_CheckOut)
 USE FitLifeHub_Physical_New;
 GO
+DECLARE @MaHV VARCHAR(20) = 'HV000001';
+DECLARE @MaCN VARCHAR(20) = 'CN01';
+DECLARE @MaCua VARCHAR(20) = 'CUA001';
+IF OBJECT_ID('tempdb..##BenchSample') IS NOT NULL
+    SELECT @MaHV = MaHV, @MaCN = MaCN, @MaCua = MaCua FROM ##BenchSample;
 DECLARE @MaxIdNew BIGINT = ISNULL((SELECT MAX(MaCheckIn) FROM dbo.CHECK_IN), 0);
 DECLARE @IdMoi BIGINT;
 SET STATISTICS IO ON;
 SET STATISTICS TIME ON;
 BEGIN TRAN;
     EXEC dbo.usp_CheckIn_QuetThe
-        @MaHV = 'HV000001',
-        @MaCN = 'CN01',
-        @MaCua = 'CUA001',
+        @MaHV = @MaHV,
+        @MaCN = @MaCN,
+        @MaCua = @MaCua,
         @ThoiGianVao = '2026-12-16T18:00:00',
         @MaCheckInMoi = @IdMoi OUTPUT;
     EXEC dbo.usp_CheckOut
-        @MaHV = 'HV000001',
+        @MaHV = @MaHV,
         @ThoiGianRa = '2026-12-16T19:00:00';
 ROLLBACK TRAN;
 SET STATISTICS IO OFF;
@@ -422,4 +456,7 @@ FROM sys.indexes
 WHERE object_id IN (OBJECT_ID(N'dbo.CHECK_IN'), OBJECT_ID(N'dbo.DANG_KY_GOI'))
   AND name IS NOT NULL
 ORDER BY TenBang, TenIndex;
+GO
+
+DROP TABLE IF EXISTS ##BenchSample;
 GO
