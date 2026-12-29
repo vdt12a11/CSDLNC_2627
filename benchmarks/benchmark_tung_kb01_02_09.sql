@@ -91,7 +91,6 @@ CROSS APPLY (
     WHERE dk.MaHV = hv.MaHV
       AND dk.TrangThai = N'Hoạt động'
       AND '2026-12-16' BETWEEN dk.NgayBatDau AND dk.NgayKetThuc
-      AND (dk.SoBuoiPTConLai IS NULL OR dk.SoBuoiPTConLai > 0)
       AND dvcn.TuLuc <= '2026-12-16T18:00:00'
       AND (dvcn.DenLuc IS NULL OR '2026-12-16T18:00:00' < dvcn.DenLuc)
       AND c.TrangThai = N'Hoạt động'

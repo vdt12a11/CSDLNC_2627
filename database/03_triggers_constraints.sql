@@ -127,20 +127,6 @@ BEGIN
                 WHERE dk.MaHV = i.MaHV
                   AND dk.TrangThai = N'Hoạt động'
                   AND CAST(i.ThoiGianVao AS DATE) BETWEEN dk.NgayBatDau AND dk.NgayKetThuc
-                  AND (
-                      dk.SoBuoiPTConLai IS NULL
-                      OR dk.SoBuoiPTConLai > 0
-                      OR (
-                          OBJECT_ID(N'dbo.LICH_HEN_PT', N'U') IS NOT NULL
-                          AND EXISTS (
-                              SELECT 1
-                              FROM dbo.LICH_HEN_PT lh
-                              WHERE lh.MaDK = dk.MaDK
-                                AND lh.TrangThai = N'Đã đặt'
-                                AND CAST(lh.BatDau AS DATE) = CAST(i.ThoiGianVao AS DATE)
-                          )
-                      )
-                  )
                   AND dvcn.TuLuc <= i.ThoiGianVao
                   AND (dvcn.DenLuc IS NULL OR i.ThoiGianVao < dvcn.DenLuc)
             )
@@ -162,20 +148,6 @@ BEGIN
                 WHERE dk.MaHV = i.MaHV
                   AND dk.TrangThai = N'Hoạt động'
                   AND CAST(i.ThoiGianVao AS DATE) BETWEEN dk.NgayBatDau AND dk.NgayKetThuc
-                  AND (
-                      dk.SoBuoiPTConLai IS NULL
-                      OR dk.SoBuoiPTConLai > 0
-                      OR (
-                          OBJECT_ID(N'dbo.LICH_HEN_PT', N'U') IS NOT NULL
-                          AND EXISTS (
-                              SELECT 1
-                              FROM dbo.LICH_HEN_PT lh
-                              WHERE lh.MaDK = dk.MaDK
-                                AND lh.TrangThai = N'Đã đặt'
-                                AND CAST(lh.BatDau AS DATE) = CAST(i.ThoiGianVao AS DATE)
-                          )
-                      )
-                  )
             )
         )
         BEGIN
