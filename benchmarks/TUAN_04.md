@@ -25,7 +25,7 @@ Quy mô dữ liệu đồng nhất trên cả 2 CSDL: `CT_HOA_DON` (`300.000`), 
 
 ## 2. Kết Quả Đo Chi Phí Ghi (`INSERT / UPDATE`) & Đánh Đổi Đọc/Ghi
 
-| Kịch bản Ghi (`ROLLBACK` sạch 100%) | Mức 1 (`BCNF_Old` — không Trigger) | Mức 2 (`Physical_New` — tắt 5 NC Index) | Mức 3 (`Physical_New` — bật đủ 5 NC Index) | Nhận xét Đánh đổi |
+| Kịch bản Ghi (`ROLLBACK` sạch 100%) | Mức 1 (`BCNF_Old` — không Trigger) | Mức 2 (`Physical_New` — tắt 4 NC Index) | Mức 3 (`Physical_New` — bật đủ 4 NC Index) | Nhận xét Đánh đổi |
 | :--- | ---: | ---: | ---: | :--- |
 | **`W1a`: `usp_DatLichPT` + `usp_HuyLichPT`** | `13` reads (`0 / 0 ms`) *(không chặn trùng, không trừ buổi)* | **`6.395` reads** (`579 / 575 ms`) | **`136` reads** (**`30 / 15 ms`**) | **Nhanh hơn ~38 lần so với Mức 2** vì `IX_LICH_HEN_PT_HLV_Active` giúp SP & Trigger `RB20` Seek 3 trang thay vì quét 102.303 dòng 3 lần trong vùng khóa! |
 | **`W1b`: `usp_HoanThanhBuoiTapPT` (Snapshot + 5 sao)** | *(Không có Snapshot ở GĐ1)* | **`52` reads** (`0 / 7 ms`) | **`60` reads** (**`0 / 5 ms`**) | Chi phí duy trì B-Tree khi chuyển trạng thái sang `'Đã hoàn thành'` chỉ **`+8` trang logic** (`5 ms`). |
