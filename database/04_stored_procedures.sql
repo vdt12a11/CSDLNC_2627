@@ -104,18 +104,6 @@ BEGIN
           AND dk.NgayKetThuc >= @NgayVao
           AND dvcn.TuLuc <= @Now
           AND (dvcn.DenLuc IS NULL OR @Now < dvcn.DenLuc)
-          AND (
-              dk.SoBuoiPTConLai IS NULL
-              OR dk.SoBuoiPTConLai > 0
-              OR EXISTS (
-                  SELECT 1
-                  FROM dbo.LICH_HEN_PT lh
-                  WHERE lh.MaDK = dk.MaDK
-                    AND lh.TrangThai = N'Đã đặt'
-                    AND lh.BatDau >= CAST(@NgayVao AS DATETIME2(0))
-                    AND lh.BatDau <  DATEADD(DAY, 1, CAST(@NgayVao AS DATETIME2(0)))
-              )
-          )
     )
         THROW 51107, N'[RB22] Hoi vien khong co goi hop le hoac chi nhanh khong cung cap dich vu.', 1;
 
