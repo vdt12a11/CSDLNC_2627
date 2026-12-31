@@ -1,0 +1,65 @@
+/* ==========================================================================
+   Authentic Umami Zen Design Tokens (extracted from umami-software/umami)
+   - Page canvas: surface-raised (#F8F9FA)
+   - Floating panels & SideNav: surface-base (#FFFFFF) + 1px #E5E7EB + 10px radius
+   - Hover / Active item fill: surface-sunken (#F3F4F6)
+   - Primary accent: oklch(62.3% 0.214 259.815) (Umami Blue #2680EB)
+   ========================================================================== */
+:root {
+  /* Surfaces (Exact Umami Zen Hierarchy) */
+  --surface-raised: #F8F9FA;     /* Nền trang tổng thể dịu mắt */
+  --surface-base: #FFFFFF;       /* Tấm Panel trắng nổi & SideNav nổi */
+  --surface-sunken: #F2F4F7;     /* Mục active, hover nhẹ, nền tab */
+
+  /* Backwards-compatible aliases */
+  --bg-canvas: var(--surface-base);
+  --bg-rail: var(--surface-raised);
+  --bg-subtle: var(--surface-sunken);
+  --bg-active: #ECEFF3;
+
+  /* Ink & Structural Hairlines */
+  --ink-primary: #111827;
+  --ink-secondary: #4B5563;
+  --ink-muted: #6B7280;
+  --line-hairline: #E5E7EB;
+  --line-strong: #D1D5DB;
+
+  /* Umami Primary Blue + Clean Monochrome Secondary */
+  --primary: oklch(62.3% 0.214 259.815);
+  --primary-hover: oklch(56% 0.214 259.815);
+  --primary-soft: #EFF6FF;
+  --btn-primary-bg: var(--primary);
+  --btn-primary-hover: var(--primary-hover);
+  --btn-primary-ink: #FFFFFF;
+
+  /* Data & Operational Semantic Signals */
+  --signal-ok: #16A34A;
+  --signal-ok-soft: #EBF9F0;
+  --signal-ok-ink: #15803D;
+  --signal-ok-border: #BBF7D0;
+
+  --signal-data: oklch(62.3% 0.214 259.815);
+  --signal-data-soft: #EFF6FF;
+
+  --signal-warn: #D97706;
+  --signal-warn-soft: #FEF7E6;
+  --signal-warn-ink: #B45309;
+  --signal-warn-border: #FDE68A;
+
+  --signal-danger: #DC2626;
+  --signal-danger-soft: #FEF2F2;
+  --signal-danger-ink: #B91C1C;
+  --signal-danger-border: #FECACA;
+
+  /* Typography */
+  --font-display: 'Plus Jakarta Sans', 'Be Vietnam Pro', system-ui, sans-serif;
+  --font-body: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Umami Radii & Soft Shadows */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --shadow-ground: 0 1px 2px rgba(17, 24, 39, 0.04);
+  --shadow-popover: 0 12px 28px rgba(17, 24, 39, 0.08), 0 1px 3px rgba(17, 24, 39, 0.05);
+}

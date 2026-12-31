@@ -1,0 +1,275 @@
+/* ==========================================================================
+   Jakubantalik/transitions.dev — 5-Dimension Motion Token Scale & Recipes
+   Zero `transition: all`, transform + opacity + filter only, reduced-motion safe.
+   ========================================================================== */
+:root {
+  /* 1. Durations */
+  --duration-stagger: 40ms;
+  --duration-micro: 80ms;
+  --duration-quick: 150ms;
+  --duration-fast: 250ms;
+  --duration-medium: 350ms;
+  --duration-slow: 400ms;
+  --duration-very-slow: 500ms;
+
+  /* 2. Easings */
+  --ease-smooth-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: ease-in-out;
+  --ease-out: ease-out;
+  --ease-linear: linear;
+  --ease-bounce: cubic-bezier(0.34, 1.36, 0.64, 1);
+
+  /* 3. Distances */
+  --distance-micro: 4px;
+  --distance-small: 6px;
+  --distance-base: 8px;
+  --distance-medium: 12px;
+
+  /* 4. Scales */
+  --scale-large: 0.96;
+  --scale-medium: 0.97;
+  --scale-small: 0.98;
+  --scale-tiny: 0.99;
+
+  /* 5. Blur */
+  --blur-small: 2px;
+  --blur-medium: 3px;
+}
+
+/* 07-panel-reveal: Route & workspace section reveal */
+@keyframes tPanelReveal {
+  from {
+    opacity: 0;
+    transform: translateY(var(--distance-base));
+    filter: blur(var(--blur-small));
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+.t-panel-reveal {
+  animation: tPanelReveal var(--duration-fast) var(--ease-smooth-out) both;
+}
+
+/* 44-drawer-sheet: Asymmetric slide-over drawer (open 400ms / close 300ms) */
+@keyframes tDrawerIn {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+    filter: blur(var(--blur-small));
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+    filter: blur(0);
+  }
+}
+
+.t-drawer-in {
+  animation: tDrawerIn var(--duration-slow) var(--ease-smooth-out) both;
+}
+
+/* 05-menu-dropdown / Telemetry dock expand */
+@keyframes tPopoverOpen {
+  from {
+    opacity: 0;
+    transform: translateY(var(--distance-base)) scale(var(--scale-medium));
+    filter: blur(var(--blur-small));
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+  }
+}
+
+.t-popover-open {
+  transform-origin: bottom right;
+  animation: tPopoverOpen var(--duration-fast) var(--ease-smooth-out) both;
+}
+
+/* 39-button-press-and-hover */
+.t-btn {
+  transition:
+    transform var(--duration-quick) var(--ease-smooth-out),
+    background-color var(--duration-quick) var(--ease-smooth-out),
+    border-color var(--duration-quick) var(--ease-smooth-out),
+    color var(--duration-quick) var(--ease-smooth-out),
+    box-shadow var(--duration-quick) var(--ease-smooth-out);
+}
+
+.t-btn:active:not(:disabled) {
+  transform: scale(var(--scale-small));
+}
+
+/* 16-tabs-sliding: Sliding pill indicator */
+.t-tabs {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--line-hairline);
+  border-radius: var(--radius-md);
+  padding: 2px;
+}
+
+.t-tab-pill {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 0;
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-canvas);
+  box-shadow: var(--shadow-ground);
+  border: 1px solid var(--line-hairline);
+  transition:
+    transform var(--duration-fast) var(--ease-smooth-out),
+    width var(--duration-fast) var(--ease-smooth-out);
+  pointer-events: none;
+}
+
+.t-tab-pill.no-transition {
+  transition: none;
+}
+
+/* 10-success-check: SVG stroke draw + pop */
+@keyframes tCheckPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.78) rotate(-8deg);
+    filter: blur(var(--blur-small));
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0);
+    filter: blur(0);
+  }
+}
+
+@keyframes tCheckStroke {
+  from {
+    stroke-dashoffset: 32;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.t-success-check {
+  animation: tCheckPop var(--duration-fast) var(--ease-bounce) both;
+}
+
+.t-success-check path {
+  stroke-dasharray: 32;
+  stroke-dashoffset: 32;
+  animation: tCheckStroke var(--duration-very-slow) var(--ease-smooth-out) var(--duration-micro) forwards;
+}
+
+/* 12-error-state-shake: Orthogonal .is-error and .is-shaking */
+@keyframes tErrorShake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(calc(var(--distance-base) * -1)); }
+  40% { transform: translateX(var(--distance-base)); }
+  60% { transform: translateX(calc(var(--distance-small) * -1)); }
+  80% { transform: translateX(var(--distance-small)); }
+}
+
+.t-error-shake.is-shaking {
+  animation: tErrorShake var(--duration-medium) var(--ease-smooth-out);
+}
+
+/* 52-rating-stars: Staggered pop */
+@keyframes tStarPop {
+  0% { transform: scale(0.8); }
+  60% { transform: scale(1.22); }
+  100% { transform: scale(1); }
+}
+
+.t-star-pop {
+  animation: tStarPop var(--duration-fast) var(--ease-bounce) both;
+}
+
+/* 48-list-row-enter-and-exit: Fresh Cardex / Booking row highlight */
+@keyframes tRowEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(calc(var(--distance-micro) * -1));
+    background-color: var(--signal-ok-soft);
+  }
+  45% {
+    opacity: 1;
+    transform: translateY(0);
+    background-color: var(--signal-ok-soft);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+    background-color: transparent;
+  }
+}
+
+.t-row-enter {
+  animation: tRowEnter 1100ms var(--ease-smooth-out) both;
+}
+
+/* 36-number-subtle-change */
+@keyframes tNumSwap {
+  from {
+    opacity: 0.35;
+    transform: translateY(var(--distance-micro));
+    filter: blur(1px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+.t-num-swap {
+  display: inline-block;
+  animation: tNumSwap var(--duration-quick) var(--ease-in-out) both;
+}
+
+/* 22-toast */
+@keyframes tToastIn {
+  from {
+    opacity: 0;
+    transform: translateY(var(--distance-medium)) scale(var(--scale-small));
+    filter: blur(var(--blur-small));
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+  }
+}
+
+.t-toast-in {
+  animation: tToastIn var(--duration-fast) var(--ease-smooth-out) both;
+}
+
+/* Reduced-motion mandatory guard */
+@media (prefers-reduced-motion: reduce) {
+  .t-panel-reveal,
+  .t-drawer-in,
+  .t-popover-open,
+  .t-success-check,
+  .t-success-check path,
+  .t-error-shake.is-shaking,
+  .t-star-pop,
+  .t-row-enter,
+  .t-num-swap,
+  .t-toast-in {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+  }
+
+  .t-btn,
+  .t-tab-pill {
+    transition-duration: 0.01ms !important;
+  }
+}
