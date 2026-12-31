@@ -1336,13 +1336,21 @@ BEGIN
     SET NOCOUNT ON;
     SET XACT_ABORT ON;
     DECLARE @Ngoai int = @@TRANCOUNT, @LucTinh datetime2(0), @BienMoi datetime2(0),
-            @ThangDau date, @ThangNay date, @SoHV int, @SoSua int;
-    BEGIN TRY
-        IF @Ngoai = 0 BEGIN TRANSACTION;
-        ELSE SAVE TRANSACTION H3XetHang;
+            @ThangDau date, @ThangNay date, @SoHV int, @SoSua int = 0,
+            @Khoa int, @SoCanSua int, @Tu int = 1, @KichThuocDot int = 500;
 
-        -- Giữ tập hội viên ổn định đến khi cập nhật xong, kể cả khi chạy job đồng thời.
-        SELECT @SoHV = COUNT(*) FROM dbo.HOI_VIEN WITH (UPDLOCK, HOLDLOCK);
+    -- Khóa phiên chỉ tuần tự hóa các lượt job, kể cả giữa các đợt ghi.
+    EXEC @Khoa = sys.sp_getapplock @Resource = N'XetLaiHangHoiVienHangNgay',
+        @LockMode = 'Exclusive', @LockOwner = 'Session', @LockTimeout = 15000;
+    IF @Khoa < 0 THROW 51520, N'Không lấy được khóa cho lượt xét hạng.', 1;
+    BEGIN TRY
+        IF @Ngoai > 0 SAVE TRANSACTION H3XetHang;
+
+        -- Ghi nhận trạng thái trước khi đọc số liệu. Khóa đọc nhả sau câu lệnh.
+        SELECT MaHV, MaHang, ChiTieu12ThangHienTai, DiemLoyalty
+        INTO #HoiVienBanDau
+        FROM dbo.HOI_VIEN WITH (READCOMMITTED);
+        SET @SoHV = @@ROWCOUNT;
         SET @LucTinh = SYSDATETIME();
         SET @BienMoi = DATEADD(MONTH, -12, @LucTinh);
         SET @ThangDau = DATEADD(DAY, 1, EOMONTH(@BienMoi));
@@ -1351,12 +1359,12 @@ BEGIN
         -- Cộng một lần cho cả tập. Chỉ đọc hóa đơn ở hai tháng biên.
         ;WITH ChiTieu AS (
             SELECT ct.MaHV, ct.TongChiTieuThang AS SoTien
-            FROM dbo.CHI_TIEU_THANG_HOI_VIEN AS ct WITH (HOLDLOCK)
+            FROM dbo.CHI_TIEU_THANG_HOI_VIEN AS ct WITH (READCOMMITTED)
             WHERE ct.NamThang >= CONVERT(char(6), @ThangDau, 112)
               AND ct.NamThang < CONVERT(char(6), @ThangNay, 112)
             UNION ALL
             SELECT hd.MaHV, hd.SoTienThucTra
-            FROM dbo.HOA_DON AS hd WITH (HOLDLOCK)
+            FROM dbo.HOA_DON AS hd WITH (READCOMMITTED)
             WHERE hd.TrangThai = N'Đã thanh toán'
               AND ((hd.NgayLap >= @BienMoi AND hd.NgayLap < @ThangDau)
                 OR (hd.NgayLap >= @ThangNay AND hd.NgayLap <= @LucTinh))
@@ -1365,8 +1373,11 @@ BEGIN
             FROM ChiTieu
             GROUP BY MaHV
         )
-        UPDATE hv SET ChiTieu12ThangHienTai = ISNULL(t.ChiTieu, 0), MaHang = hh.MaHang
-        FROM dbo.HOI_VIEN AS hv
+        SELECT ROW_NUMBER() OVER (ORDER BY hv.MaHV) AS STT,
+               hv.MaHV, hv.ChiTieu12ThangHienTai AS ChiTieuCu, hv.MaHang AS HangCu,
+               hv.DiemLoyalty AS DiemCu, ISNULL(t.ChiTieu, 0) AS ChiTieu, hh.MaHang
+        INTO #CanSua
+        FROM #HoiVienBanDau AS hv
         LEFT JOIN Tong AS t ON t.MaHV = hv.MaHV
         CROSS APPLY (
             SELECT TOP (1) h.MaHang FROM dbo.HANG_HOI_VIEN AS h
@@ -1375,16 +1386,34 @@ BEGIN
         ) AS hh
         WHERE hv.ChiTieu12ThangHienTai <> ISNULL(t.ChiTieu, 0) OR hv.MaHang <> hh.MaHang
         OPTION (RECOMPILE);
-        SET @SoSua = @@ROWCOUNT;
-        IF @Ngoai = 0 COMMIT TRANSACTION;
+
+        SET @SoCanSua = @@ROWCOUNT;
+        CREATE UNIQUE CLUSTERED INDEX CX_CanSua ON #CanSua (STT);
+
+        -- Mỗi UPDATE tự commit khi Agent chạy độc lập. Nếu bên gọi đã mở
+        -- giao dịch, toàn bộ các đợt thuộc giao dịch đó và có thể rollback.
+        WHILE @Tu <= @SoCanSua
+        BEGIN
+            -- Nếu POS đã đổi hồ sơ, giữ kết quả mới do trigger tính.
+            UPDATE hv SET ChiTieu12ThangHienTai = s.ChiTieu, MaHang = s.MaHang
+            FROM #CanSua AS s
+            JOIN dbo.HOI_VIEN AS hv ON hv.MaHV = s.MaHV
+            WHERE s.STT >= @Tu AND s.STT < @Tu + @KichThuocDot
+              AND hv.ChiTieu12ThangHienTai = s.ChiTieuCu
+              AND hv.MaHang = s.HangCu AND hv.DiemLoyalty = s.DiemCu
+            OPTION (RECOMPILE);
+            SET @SoSua += @@ROWCOUNT;
+            SET @Tu += @KichThuocDot;
+        END;
+        EXEC sys.sp_releaseapplock @Resource = N'XetLaiHangHoiVienHangNgay', @LockOwner = 'Session';
 
         -- Giữ cấu trúc kết quả cho bên gọi. Đối soát toàn bộ nên không có biên cũ.
         SELECT @LucTinh AS LucTinh, CAST(NULL AS datetime2(0)) AS BienCu, @BienMoi AS BienMoi,
                @SoHV AS SoHoiVienCanXet, @SoSua AS SoHoiVienCapNhat;
     END TRY
     BEGIN CATCH
-        IF @Ngoai = 0 AND XACT_STATE() <> 0 ROLLBACK TRANSACTION;
-        ELSE IF @Ngoai > 0 AND XACT_STATE() = 1 ROLLBACK TRANSACTION H3XetHang;
+        IF @Ngoai > 0 AND XACT_STATE() = 1 ROLLBACK TRANSACTION H3XetHang;
+        EXEC sys.sp_releaseapplock @Resource = N'XetLaiHangHoiVienHangNgay', @LockOwner = 'Session';
         THROW;
     END CATCH;
 END;

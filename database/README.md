@@ -11,7 +11,7 @@ Chạy tuần tự các file từ `01` đến `06` trên SQL Server Management S
 
 ### Lịch SQL Server Agent
 
-Sau khi cài 04, chạy riêng `07_job_dong_bo_chuc_vu.sql` trên máy có SQL Server Agent để đồng bộ chức vụ đến hạn mỗi phút. Job xét hạng chạy hằng ngày lúc 00:05 và đối soát toàn bộ hội viên ngay lần đầu. Xem [cách cài lịch và kiểm thử](../benchmarks/HIEU_03/README.md).
+Sau khi cài 04, chạy riêng `07_job_dong_bo_chuc_vu.sql` trên máy có SQL Server Agent để đồng bộ chức vụ đến hạn mỗi phút. Chạy riêng `08_job_xet_hang.sql` để tạo và kiểm tra lịch xét hạng lúc 00:05 mỗi ngày. Job đối soát toàn bộ hội viên ngay lần đầu. Khi nghiệm thu, xác nhận cả job và lịch đều bật trên đúng CSDL. Xem [cách cài lịch và kiểm thử](../benchmarks/HIEU_03/README.md).
 
 ### Hóa đơn, điểm và doanh thu
 
