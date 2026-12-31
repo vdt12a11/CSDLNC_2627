@@ -376,13 +376,11 @@ GO
 USE FitLifeHub_Physical_New;
 GO
 
--- Tam DISABLE Bo 5 Chi muc Slice 2 (+ IX_DANG_KY_GOI_HV_Active & IX_CT_HOA_DON_* neu co)
+-- Tam DISABLE Bo 4 Chi muc Slice 2 (+ IX_DANG_KY_GOI_HV_Active & IX_CT_HOA_DON_* neu co)
 IF EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.LICH_HEN_PT') AND name = N'IX_LICH_HEN_PT_HLV_Active' AND is_disabled = 0)
     ALTER INDEX IX_LICH_HEN_PT_HLV_Active ON dbo.LICH_HEN_PT DISABLE;
 IF EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.LICH_HEN_PT') AND name = N'IX_LICH_HEN_PT_HV_BatDau' AND is_disabled = 0)
     ALTER INDEX IX_LICH_HEN_PT_HV_BatDau ON dbo.LICH_HEN_PT DISABLE;
-IF EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.LICH_HEN_PT') AND name = N'IX_LICH_HEN_PT_DK_Booked' AND is_disabled = 0)
-    ALTER INDEX IX_LICH_HEN_PT_DK_Booked ON dbo.LICH_HEN_PT DISABLE;
 IF EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.LICH_HEN_PT') AND name = N'IX_LICH_HEN_PT_Completed_Commission' AND is_disabled = 0)
     ALTER INDEX IX_LICH_HEN_PT_Completed_Commission ON dbo.LICH_HEN_PT DISABLE;
 IF EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.LICH_SU_TON_KHO') AND name = N'IX_LSTK_CN_SP_ThoiDiem' AND is_disabled = 0)
@@ -639,10 +637,9 @@ GO
 USE FitLifeHub_Physical_New;
 GO
 
--- REBUILD bat lai day du Bo 5 Chi muc Slice 2 + IX_DANG_KY_GOI_HV_Active
+-- REBUILD bat lai day du Bo 4 Chi muc Slice 2 + IX_DANG_KY_GOI_HV_Active
 ALTER INDEX IX_LICH_HEN_PT_HLV_Active           ON dbo.LICH_HEN_PT     REBUILD;
 ALTER INDEX IX_LICH_HEN_PT_HV_BatDau            ON dbo.LICH_HEN_PT     REBUILD;
-ALTER INDEX IX_LICH_HEN_PT_DK_Booked            ON dbo.LICH_HEN_PT     REBUILD;
 ALTER INDEX IX_LICH_HEN_PT_Completed_Commission ON dbo.LICH_HEN_PT     REBUILD;
 ALTER INDEX IX_LSTK_CN_SP_ThoiDiem              ON dbo.LICH_SU_TON_KHO REBUILD;
 IF EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.DANG_KY_GOI') AND name = N'IX_DANG_KY_GOI_HV_Active')
@@ -980,14 +977,13 @@ DBCC CHECKIDENT ('dbo.LICH_SU_TON_KHO', RESEED, @MaxLSTK_Old) WITH NO_INFOMSGS;
 GO
 
 -- ----------------------------------------------------------------------------
--- 4.2. WRITE TEST MUC 2 (FitLifeHub_Physical_New — Co SP & Trigger, TAT 5 NC Index Slice 2)
+-- 4.2. WRITE TEST MUC 2 (FitLifeHub_Physical_New — Co SP & Trigger, TAT 4 NC Index Slice 2)
 -- ----------------------------------------------------------------------------
 USE FitLifeHub_Physical_New;
 GO
 
 ALTER INDEX IX_LICH_HEN_PT_HLV_Active           ON dbo.LICH_HEN_PT     DISABLE;
 ALTER INDEX IX_LICH_HEN_PT_HV_BatDau            ON dbo.LICH_HEN_PT     DISABLE;
-ALTER INDEX IX_LICH_HEN_PT_DK_Booked            ON dbo.LICH_HEN_PT     DISABLE;
 ALTER INDEX IX_LICH_HEN_PT_Completed_Commission ON dbo.LICH_HEN_PT     DISABLE;
 ALTER INDEX IX_LSTK_CN_SP_ThoiDiem              ON dbo.LICH_SU_TON_KHO DISABLE;
 GO
@@ -1016,7 +1012,7 @@ ROLLBACK TRAN;
 DBCC CHECKIDENT ('dbo.LICH_HEN_PT', RESEED, @MaxLich_New) WITH NO_INFOMSGS;
 DBCC CHECKIDENT ('dbo.LICH_SU_TON_KHO', RESEED, @MaxLSTK_New) WITH NO_INFOMSGS;
 
-PRINT N'--- [WRITE - MUC 2 (Co Trigger/SP, TAT 4 NC Index LICH_HEN_PT)] W1a: usp_DatLichPT + usp_HuyLichPT ---';
+PRINT N'--- [WRITE - MUC 2 (Co Trigger/SP, TAT 3 NC Index LICH_HEN_PT)] W1a: usp_DatLichPT + usp_HuyLichPT ---';
 BEGIN TRAN;
 SET STATISTICS IO ON;
 SET STATISTICS TIME ON;
@@ -1038,7 +1034,7 @@ ROLLBACK TRAN;
 
 IF @MaLichPast_M2 IS NOT NULL
 BEGIN
-    PRINT N'--- [WRITE - MUC 2 (Co Trigger/SP, TAT 4 NC Index)] W1b: usp_HoanThanhBuoiTapPT (Chot Snapshot + Danh gia 5 sao) ---';
+    PRINT N'--- [WRITE - MUC 2 (Co Trigger/SP, TAT 3 NC Index)] W1b: usp_HoanThanhBuoiTapPT (Chot Snapshot + Danh gia 5 sao) ---';
     BEGIN TRAN;
     SET STATISTICS IO ON;
     SET STATISTICS TIME ON;
@@ -1084,14 +1080,13 @@ DBCC CHECKIDENT ('dbo.LICH_SU_TON_KHO', RESEED, @MaxLSTK_New) WITH NO_INFOMSGS;
 GO
 
 -- ----------------------------------------------------------------------------
--- 4.3. WRITE TEST MUC 3 (FitLifeHub_Physical_New — Co SP & Trigger + BAT DU 5 NC Index Slice 2)
+-- 4.3. WRITE TEST MUC 3 (FitLifeHub_Physical_New — Co SP & Trigger + BAT DU 4 NC Index Slice 2)
 -- ----------------------------------------------------------------------------
 USE FitLifeHub_Physical_New;
 GO
 
 ALTER INDEX IX_LICH_HEN_PT_HLV_Active           ON dbo.LICH_HEN_PT     REBUILD;
 ALTER INDEX IX_LICH_HEN_PT_HV_BatDau            ON dbo.LICH_HEN_PT     REBUILD;
-ALTER INDEX IX_LICH_HEN_PT_DK_Booked            ON dbo.LICH_HEN_PT     REBUILD;
 ALTER INDEX IX_LICH_HEN_PT_Completed_Commission ON dbo.LICH_HEN_PT     REBUILD;
 ALTER INDEX IX_LSTK_CN_SP_ThoiDiem              ON dbo.LICH_SU_TON_KHO REBUILD;
 GO
@@ -1119,7 +1114,7 @@ ROLLBACK TRAN;
 DBCC CHECKIDENT ('dbo.LICH_HEN_PT', RESEED, @MaxLich_M3) WITH NO_INFOMSGS;
 DBCC CHECKIDENT ('dbo.LICH_SU_TON_KHO', RESEED, @MaxLSTK_M3) WITH NO_INFOMSGS;
 
-PRINT N'--- [WRITE - MUC 3 (Co Trigger/SP + BAT DU 4 NC Index LICH_HEN_PT)] W1a: usp_DatLichPT + usp_HuyLichPT ---';
+PRINT N'--- [WRITE - MUC 3 (Co Trigger/SP + BAT DU 3 NC Index LICH_HEN_PT)] W1a: usp_DatLichPT + usp_HuyLichPT ---';
 BEGIN TRAN;
 SET STATISTICS IO ON;
 SET STATISTICS TIME ON;
@@ -1141,7 +1136,7 @@ ROLLBACK TRAN;
 
 IF @MaLichPast_M3 IS NOT NULL
 BEGIN
-    PRINT N'--- [WRITE - MUC 3 (Co Trigger/SP + BAT DU 4 NC Index)] W1b: usp_HoanThanhBuoiTapPT (Chot Snapshot + Danh gia 5 sao) ---';
+    PRINT N'--- [WRITE - MUC 3 (Co Trigger/SP + BAT DU 3 NC Index)] W1b: usp_HoanThanhBuoiTapPT (Chot Snapshot + Danh gia 5 sao) ---';
     BEGIN TRAN;
     SET STATISTICS IO ON;
     SET STATISTICS TIME ON;
