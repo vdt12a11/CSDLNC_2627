@@ -1,5 +1,6 @@
 import {
   BarChart3,
+  ChevronDown,
   Filter,
   Layers,
   RefreshCw,
@@ -41,6 +42,7 @@ export default function CheckinHistoryPage() {
   const [denNgay, setDenNgay] = useState('2026-12-16');
   const [maHVSearch, setMaHVSearch] = useState('');
   const [onlyOpen, setOnlyOpen] = useState(false);
+  const [showPartitions, setShowPartitions] = useState(false);
 
   const [loading, setLoading] = useState(false);
 
@@ -396,59 +398,73 @@ export default function CheckinHistoryPage() {
         </div>
       </section>
 
-      {/* Thanh phân vùng dữ liệu gọn (chỉ hiện ở DB Mới khi có Partition) */}
-      {dbMode === 'new' && historyState.partitions.length > 0 && (
-        <section className="rounded-[var(--radius-lg)] border border-[var(--line-hairline)] bg-[var(--surface-base)] p-4 shadow-[var(--shadow-ground)]">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--ink-primary)]">
-              <Layers className="h-3.5 w-3.5" />
-              Phân vùng dữ liệu đang truy xuất ({scannedPartitions.length}/7)
-            </span>
-            <span className="font-mono text-[11px] text-[var(--ink-muted)]">
-              {scannedPartitions.map((p) => `P${p.PartitionNo} · ${p.FilegroupName}`).join(', ')}
-            </span>
-          </div>
-
-          <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
-            {historyState.partitions.map((p) => {
-              const active = Number(p.IsScanned) === 1;
-              return (
-                <div
-                  key={p.PartitionNo}
-                  className={`rounded-[var(--radius-md)] border px-2.5 py-2 text-xs ${
-                    active
-                      ? 'border-[var(--signal-ok-border)] bg-[var(--signal-ok-soft)]'
-                      : 'border-[var(--line-hairline)] bg-[var(--surface-raised)] opacity-60'
-                  }`}
-                >
-                  <div className="flex items-center justify-between font-mono text-[11px] font-semibold">
-                    <span className={active ? 'text-[var(--signal-ok-ink)]' : 'text-[var(--ink-muted)]'}>
-                      P{p.PartitionNo}
-                    </span>
-                    <span className="text-[10px] text-[var(--ink-muted)]">
-                      {Number(p.SoDong || 0).toLocaleString('vi-VN')}
-                    </span>
-                  </div>
-                  <div className="mt-0.5 truncate font-mono text-[10px] text-[var(--ink-secondary)]">
-                    {p.FilegroupName}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {/* Bảng nhật ký ra/vào */}
+      {/* Bảng nhật ký ra/vào (tích hợp nút mở xem phân vùng khi cần demo) */}
       <section className="overflow-hidden rounded-[var(--radius-lg)] border border-[var(--line-hairline)] bg-[var(--surface-base)] shadow-[var(--shadow-ground)]">
-        <div className="flex items-center justify-between gap-2 border-b border-[var(--line-hairline)] px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line-hairline)] px-4 py-3">
           <h2 className="text-sm font-bold text-[var(--ink-primary)]">
             Nhật ký ra/vào ({historyState.rows.length} lượt gần nhất)
           </h2>
-          <span className="font-mono text-xs tabular-nums text-[var(--ink-muted)]">
-            {historyState.executionTimeMs ?? 0} ms
-          </span>
+
+          <div className="flex items-center gap-2.5">
+            {dbMode === 'new' && historyState.partitions.length > 0 && (
+              <button
+                type="button"
+                data-testid="toggle-partitions-btn"
+                onClick={() => setShowPartitions((prev) => !prev)}
+                className="t-btn inline-flex items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--line-hairline)] bg-[var(--surface-raised)] px-2.5 py-1 text-[11px] font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-sunken)] hover:text-[var(--ink-primary)] cursor-pointer"
+              >
+                <Layers className="h-3 w-3" />
+                <span>Xem phân vùng ({scannedPartitions.length}/7)</span>
+                <ChevronDown
+                  className={`h-3 w-3 transition-transform duration-200 ${showPartitions ? 'rotate-180' : ''}`}
+                />
+              </button>
+            )}
+            <span className="font-mono text-xs tabular-nums text-[var(--ink-muted)]">
+              {historyState.executionTimeMs ?? 0} ms
+            </span>
+          </div>
         </div>
+
+        {showPartitions && dbMode === 'new' && historyState.partitions.length > 0 && (
+          <div className="border-b border-[var(--line-hairline)] bg-[var(--surface-raised)] px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-[var(--ink-secondary)]">
+                Phân vùng dữ liệu đang truy xuất ({scannedPartitions.length}/7)
+              </span>
+              <span className="font-mono text-[11px] text-[var(--ink-muted)]">
+                {scannedPartitions.map((p) => `P${p.PartitionNo} · ${p.FilegroupName}`).join(', ')}
+              </span>
+            </div>
+            <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+              {historyState.partitions.map((p) => {
+                const active = Number(p.IsScanned) === 1;
+                return (
+                  <div
+                    key={p.PartitionNo}
+                    className={`rounded-[var(--radius-md)] border px-2.5 py-1.5 text-xs ${
+                      active
+                        ? 'border-[var(--signal-ok-border)] bg-[var(--signal-ok-soft)]'
+                        : 'border-[var(--line-hairline)] bg-[var(--surface-base)] opacity-60'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between font-mono text-[11px] font-semibold">
+                      <span className={active ? 'text-[var(--signal-ok-ink)]' : 'text-[var(--ink-muted)]'}>
+                        P{p.PartitionNo}
+                      </span>
+                      <span className="text-[10px] text-[var(--ink-muted)]">
+                        {Number(p.SoDong || 0).toLocaleString('vi-VN')}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 truncate font-mono text-[10px] text-[var(--ink-secondary)]">
+                      {p.FilegroupName}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left text-xs">
