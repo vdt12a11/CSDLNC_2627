@@ -155,9 +155,9 @@ export function UserPortalLayout() {
 
   return (
     <div className="flex min-h-screen flex-col bg-[var(--surface-raised)]">
-      <div className="mx-auto w-full max-w-[1320px] px-4 pt-3 sm:px-6">
-        <header className="flex h-14 items-center justify-between gap-4 rounded-[var(--radius-lg)] border border-[var(--line-hairline)] bg-[var(--surface-base)] px-4 shadow-[var(--shadow-ground)]">
-          <div className="flex items-center gap-4">
+      <div className="mx-auto w-full max-w-[1320px] px-3 pt-3 sm:px-6">
+        <header className="flex min-h-14 flex-wrap items-center justify-between gap-2.5 rounded-[var(--radius-lg)] border border-[var(--line-hairline)] bg-[var(--surface-base)] px-3.5 py-2 shadow-[var(--shadow-ground)] sm:h-14 sm:flex-nowrap sm:gap-4 sm:px-4 sm:py-0">
+          <div className="flex min-w-0 flex-wrap items-center gap-2.5 sm:flex-nowrap sm:gap-4">
             <BrandMark />
             <span className="hidden h-4 w-px bg-[var(--line-hairline)] sm:block" />
             <SlidingTabs
@@ -171,7 +171,7 @@ export function UserPortalLayout() {
             />
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:justify-end sm:gap-2.5">
             {memberBanner && (
               <div
                 data-testid="user-balance-pill"
@@ -189,7 +189,7 @@ export function UserPortalLayout() {
               aria-label="Chọn chi nhánh tập"
               value={activeBranchId}
               onChange={(e) => setActiveBranchId(e.target.value)}
-              className="rounded-[var(--radius-md)] border border-[var(--line-hairline)] bg-[var(--surface-base)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-primary)] hover:border-[var(--line-strong)] cursor-pointer"
+              className="min-w-0 flex-1 truncate rounded-[var(--radius-md)] border border-[var(--line-hairline)] bg-[var(--surface-base)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink-primary)] hover:border-[var(--line-strong)] cursor-pointer sm:flex-none"
             >
               {branches.map((b) => (
                 <option key={b.MaCN} value={b.MaCN}>
@@ -200,7 +200,7 @@ export function UserPortalLayout() {
 
             <Link
               to="/"
-              className="t-btn hidden items-center gap-1 rounded-[var(--radius-md)] border border-[var(--line-hairline)] bg-[var(--surface-base)] px-2.5 py-1.5 text-xs text-[var(--ink-secondary)] hover:bg-[var(--surface-sunken)] hover:text-[var(--ink-primary)] sm:inline-flex"
+              className="t-btn inline-flex shrink-0 items-center gap-1 rounded-[var(--radius-md)] border border-[var(--line-hairline)] bg-[var(--surface-base)] px-2.5 py-1.5 text-xs text-[var(--ink-secondary)] hover:bg-[var(--surface-sunken)] hover:text-[var(--ink-primary)]"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               <span>Cổng khác</span>
