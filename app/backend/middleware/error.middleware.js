@@ -4,8 +4,8 @@ function mapSqlErrorStatus(err) {
   if (err.status && Number.isInteger(err.status)) return err.status;
   const sqlNumber = err.number || err.originalError?.info?.number;
 
-  // Lỗi nghiệp vụ THROW 51xxx từ Stored Procedure / Trigger
-  if (sqlNumber >= 51000 && sqlNumber < 52000) return 409;
+  // Lỗi nghiệp vụ RAISERROR (50000) từ Trigger hoặc THROW 51xxx/52xxx từ Stored Procedure
+  if (sqlNumber === 50000 || (sqlNumber >= 51000 && sqlNumber < 60000)) return 409;
   // Vi phạm khóa duy nhất / khóa chính
   if (sqlNumber === 2627 || sqlNumber === 2601) return 409;
   // Vi phạm khóa ngoại / CHECK constraint
