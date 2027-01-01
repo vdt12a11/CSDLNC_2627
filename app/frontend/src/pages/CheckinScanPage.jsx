@@ -660,8 +660,6 @@ export default function CheckinScanPage() {
               cardRef={cardRef}
               shaking={shaking}
               scanResult={scanResult}
-              modeTimings={modeTimings}
-              speedupFactor={speedupFactor}
               onQuickCheckout={handleCheckout}
             />
           )}
