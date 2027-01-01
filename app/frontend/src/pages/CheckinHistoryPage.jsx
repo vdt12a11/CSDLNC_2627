@@ -30,7 +30,6 @@ export default function CheckinHistoryPage() {
 
   const {
     dbMode,
-    setDbMode,
     activeBranchId,
     setActiveBranchId,
     branches,
@@ -132,29 +131,13 @@ export default function CheckinHistoryPage() {
   return (
     <div className="t-panel-reveal space-y-5">
       {/* Header gọn */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-[var(--ink-primary)]">
-            Lịch sử Check-in &amp; Mật độ Phòng tập
-          </h1>
-          <p className="mt-0.5 text-[13px] text-[var(--ink-secondary)]">
-            Theo dõi tỷ lệ lấp đầy theo khung giờ (cao điểm 17:00 – 20:00) và nhật ký ra/vào theo khoảng ngày.
-          </p>
-        </div>
-
-        <div className="inline-flex items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--line-hairline)] bg-[var(--surface-base)] px-2.5 py-1 shadow-[var(--shadow-ground)]">
-          <span className="text-[11px] font-medium text-[var(--ink-muted)]">Cơ sở dữ liệu:</span>
-          <select
-            aria-label="Chọn cơ sở dữ liệu"
-            data-testid="occ-db-select"
-            value={dbMode}
-            onChange={(e) => setDbMode(e.target.value)}
-            className="bg-transparent py-0.5 text-xs font-semibold text-[var(--ink-primary)] focus:outline-none cursor-pointer"
-          >
-            <option value="new">Vật lý Mới</option>
-            <option value="old">BCNF</option>
-          </select>
-        </div>
+      <div>
+        <h1 className="text-xl font-bold text-[var(--ink-primary)]">
+          Lịch sử Check-in &amp; Mật độ Phòng tập
+        </h1>
+        <p className="mt-0.5 text-[13px] text-[var(--ink-secondary)]">
+          Theo dõi tỷ lệ lấp đầy theo khung giờ (cao điểm 17:00 – 20:00) và nhật ký ra/vào theo khoảng ngày.
+        </p>
       </div>
 
       {/* Bộ lọc gọn */}

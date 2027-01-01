@@ -124,7 +124,7 @@ export default function CheckinScanPage() {
   const { portal } = useOutletContext() || {};
   const isMember = portal === 'user';
 
-  const { dbMode, setDbMode, activeBranchId, activeBranch, apiRequest, pushToast } = useDemoControl();
+  const { dbMode, activeBranchId, activeBranch, apiRequest, pushToast } = useDemoControl();
 
   const [maHV, setMaHV] = useState('HV000001');
   const [maCua, setMaCua] = useState('');
@@ -443,31 +443,15 @@ export default function CheckinScanPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--line-hairline)] bg-[var(--surface-base)] px-2.5 py-1 shadow-[var(--shadow-ground)]">
-            <span className="text-[11px] font-medium text-[var(--ink-muted)]">Cơ sở dữ liệu:</span>
-            <select
-              aria-label="Chọn cơ sở dữ liệu"
-              data-testid="checkin-db-select"
-              value={dbMode}
-              onChange={(e) => setDbMode(e.target.value)}
-              className="bg-transparent py-0.5 text-xs font-semibold text-[var(--ink-primary)] focus:outline-none cursor-pointer"
-            >
-              <option value="new">Vật lý Mới</option>
-              <option value="old">BCNF</option>
-            </select>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => loadContext(maHV)}
-            disabled={loadingContext}
-            className="t-btn inline-flex items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--line-hairline)] bg-[var(--surface-base)] px-3 py-1.5 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-sunken)] hover:text-[var(--ink-primary)] cursor-pointer"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loadingContext ? 'animate-spin' : ''}`} />
-            <span>Làm mới</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => loadContext(maHV)}
+          disabled={loadingContext}
+          className="t-btn inline-flex items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--line-hairline)] bg-[var(--surface-base)] px-3 py-1.5 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-sunken)] hover:text-[var(--ink-primary)] cursor-pointer"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${loadingContext ? 'animate-spin' : ''}`} />
+          <span>Làm mới</span>
+        </button>
       </div>
 
       {/* Dải 4 KPI sạch, đúng tinh thần Umami */}
