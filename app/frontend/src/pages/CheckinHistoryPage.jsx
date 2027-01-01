@@ -31,6 +31,7 @@ export default function CheckinHistoryPage() {
 
   const {
     dbMode,
+    setDbMode,
     activeBranchId,
     setActiveBranchId,
     branches,
@@ -160,16 +161,32 @@ export default function CheckinHistoryPage() {
           </p>
         </div>
 
-        <button
-          type="button"
-          data-testid="occ-compare-btn"
-          disabled={comparing || loading}
-          onClick={handleCompareBothDbs}
-          className="t-btn inline-flex items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--line-hairline)] bg-[var(--surface-base)] px-3 py-1.5 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-sunken)] hover:text-[var(--ink-primary)] disabled:opacity-50 cursor-pointer"
-        >
-          <Zap className="h-3.5 w-3.5" />
-          <span>{comparing ? 'Đang đo...' : 'So sánh tốc độ'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--line-hairline)] bg-[var(--surface-base)] px-2.5 py-1 shadow-[var(--shadow-ground)]">
+            <span className="text-[11px] font-medium text-[var(--ink-muted)]">Cơ sở dữ liệu:</span>
+            <select
+              aria-label="Chọn cơ sở dữ liệu"
+              data-testid="occ-db-select"
+              value={dbMode}
+              onChange={(e) => setDbMode(e.target.value)}
+              className="bg-transparent py-0.5 text-xs font-semibold text-[var(--ink-primary)] focus:outline-none cursor-pointer"
+            >
+              <option value="new">Vật lý Mới</option>
+              <option value="old">BCNF</option>
+            </select>
+          </div>
+
+          <button
+            type="button"
+            data-testid="occ-compare-btn"
+            disabled={comparing || loading}
+            onClick={handleCompareBothDbs}
+            className="t-btn inline-flex items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--line-hairline)] bg-[var(--surface-base)] px-3 py-1.5 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-sunken)] hover:text-[var(--ink-primary)] disabled:opacity-50 cursor-pointer"
+          >
+            <Zap className="h-3.5 w-3.5" />
+            <span>{comparing ? 'Đang đo...' : 'So sánh tốc độ'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Bộ lọc gọn */}
