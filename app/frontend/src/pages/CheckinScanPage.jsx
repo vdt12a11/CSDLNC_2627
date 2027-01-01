@@ -6,7 +6,6 @@ import {
   QrCode,
   RefreshCw,
   ShieldAlert,
-  Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
@@ -142,9 +141,7 @@ export default function CheckinScanPage() {
   const [loadingContext, setLoadingContext] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
-  const [comparing, setComparing] = useState(false);
   const [scanResult, setScanResult] = useState(null);
-  const [modeTimings, setModeTimings] = useState({ old: null, new: null });
   const [shaking, setShaking] = useState(false);
 
   const cardRef = useRef(null);
@@ -215,7 +212,6 @@ export default function CheckinScanPage() {
       message: cleanUserMessage(res.message),
       payload: res.data || null,
     });
-    setModeTimings((prev) => ({ ...prev, [res.dbMode]: res.executionTimeMs }));
 
     if (!allowed) triggerShake();
     await loadContext(targetHV);
@@ -257,44 +253,11 @@ export default function CheckinScanPage() {
     await loadContext(targetHV);
   }
 
-  async function handleCompareBothDbs() {
-    const targetHV = String(maHV || '').trim().toUpperCase();
-    if (!targetHV || !maCua) return;
-
-    setComparing(true);
-    const res = await apiRequest('/checkin/compare', {
-      method: 'POST',
-      body: { maHV: targetHV, maCN: activeBranchId, maCua, thoiGianVao: effectiveTimeStr },
-    });
-    setComparing(false);
-
-    if (res.success && res.data) {
-      setModeTimings({ old: res.data.oldMs, new: res.data.newMs });
-      const preview = res.data.previewResult;
-      setScanResult({
-        actionType: 'COMPARE',
-        allowed: Boolean(preview?.allowed),
-        dbMode,
-        executionTimeMs: dbMode === 'old' ? res.data.oldMs : res.data.newMs,
-        message: cleanUserMessage(preview?.reason || res.message),
-        payload: preview,
-      });
-      if (!preview?.allowed) triggerShake();
-    } else {
-      pushToast('danger', 'Không thể đo đối chiếu', res.message);
-    }
-  }
-
   const presets = contextData.presets || {};
   const gates = contextData.gates || [];
   const branchInfo = contextData.branch;
   const activeSessions = contextData.activeSessions || [];
   const memberProfile = contextData.memberProfile;
-
-  const speedupFactor =
-    modeTimings.old !== null && modeTimings.new !== null && modeTimings.new > 0
-      ? (modeTimings.old / modeTimings.new).toFixed(1)
-      : null;
 
   /* ==========================================================================
      1. GIAO DIỆN HỘI VIÊN (/user/checkin) — THẺ THÀNH VIÊN ĐIỆN TỬ GỌN SẠCH
@@ -459,8 +422,6 @@ export default function CheckinScanPage() {
             cardRef={cardRef}
             shaking={shaking}
             scanResult={scanResult}
-            modeTimings={modeTimings}
-            speedupFactor={speedupFactor}
             onQuickCheckout={handleCheckout}
           />
         )}
@@ -556,7 +517,7 @@ export default function CheckinScanPage() {
             </span>
           </div>
           <div className="mt-1 text-xs text-[var(--ink-muted)]">
-            {speedupFactor ? `Nhanh hơn ${speedupFactor}x so với bản gốc` : 'Ngưỡng phản hồi < 50 ms'}
+            {dbMode === 'old' ? 'Đang chạy trên BCNF' : 'Ngưỡng phản hồi < 50 ms'}
           </div>
         </div>
       </div>
@@ -690,17 +651,6 @@ export default function CheckinScanPage() {
                   <LogOut className="h-3.5 w-3.5" />
                   <span>Check-out</span>
                 </button>
-
-                <button
-                  type="button"
-                  data-testid="compare-dual-db-btn"
-                  disabled={comparing || submitting}
-                  onClick={handleCompareBothDbs}
-                  className="t-btn ml-auto inline-flex items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--line-hairline)] bg-[var(--surface-raised)] px-3 py-2 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-sunken)] hover:text-[var(--ink-primary)] disabled:opacity-50 cursor-pointer"
-                >
-                  <Zap className="h-3.5 w-3.5" />
-                  <span>{comparing ? 'Đang đo...' : 'So sánh tốc độ'}</span>
-                </button>
               </div>
             </form>
           </section>
@@ -785,8 +735,6 @@ function ScanResultBanner({
   cardRef,
   shaking,
   scanResult,
-  modeTimings,
-  speedupFactor,
   onQuickCheckout,
 }) {
   const { allowed, actionType, executionTimeMs, message, payload, checkoutData } = scanResult;
@@ -880,22 +828,6 @@ function ScanResultBanner({
           </div>
         )}
       </div>
-
-      {/* Thanh so sánh gọn 1 dòng khi đã đo cả 2 DB */}
-      {modeTimings.old !== null && modeTimings.new !== null && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/10 bg-white/95 px-4 py-2.5 text-xs">
-          <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums">
-            <span className="text-[var(--signal-warn-ink)]">DB Gốc: <strong>{modeTimings.old} ms</strong></span>
-            <span className="text-[var(--ink-muted)]">→</span>
-            <span className="text-[var(--signal-ok-ink)]">DB Mới: <strong>{modeTimings.new} ms</strong></span>
-          </div>
-          {speedupFactor && (
-            <span className="rounded-full bg-[var(--signal-ok-soft)] px-2.5 py-0.5 font-semibold tabular-nums text-[var(--signal-ok-ink)]">
-              Nhanh hơn {speedupFactor}x
-            </span>
-          )}
-        </div>
-      )}
     </div>
   );
 }
